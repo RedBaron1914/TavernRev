@@ -606,7 +606,12 @@ pub async fn prepare_prompt(
     let final_messages: Vec<api_client::OpenAIMessage> = messages.iter().map(|m| {
         let content = if ctx.preset.request_images {
             if let Some(images) = &m.images {
-                if images.is_empty() || m.role == "system" {
+                let is_assistant = m.role == "assistant" || m.role == "char";
+                let should_include_images = !images.is_empty() 
+                    && m.role != "system" 
+                    && (!is_assistant || ctx.preset.send_generated_images);
+
+                if !should_include_images {
                     api_client::OpenAIContent::Text(m.content.clone())
                 } else {
                     let mut parts = vec![api_client::OpenAIPart { part_type: "text".to_string(), text: Some(m.content.clone()), image_url: None }];

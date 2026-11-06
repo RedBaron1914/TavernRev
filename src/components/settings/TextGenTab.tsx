@@ -227,6 +227,17 @@ export function TextGenTab({
                   onChange={handleFieldChange}
                   helpText={t('includeImagesInThePrompt', 'Include images in the prompt (Vision models only).')}
                 />
+                {formData.request_images && (
+                  <div className="mt-3 ml-4 pl-3 border-l-2 border-white/10">
+                    <Toggle
+                      label={t('sendGeneratedImages', 'Send Generated Images')}
+                      field="send_generated_images"
+                      value={formData.send_generated_images ?? false}
+                      onChange={handleFieldChange}
+                      helpText={t('sendGeneratedImagesHelp', 'Include AI-generated images back in context for Vision models.')}
+                    />
+                  </div>
+                )}
             </div>
 
             <div className="mt-4 border-t border-white/10 pt-4">

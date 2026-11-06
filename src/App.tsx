@@ -971,16 +971,25 @@ const refreshCharacters = async () => {
           });
           addToast(t('imageGeneratedSuccessfully', 'Image generated successfully!'), "success");
           if (activeChatId) {
-              await invoke("save_message", {
+              const savedMsgId = await invoke<number>("save_message", {
                   chatId: activeChatId,
                   role: "system",
                   content: "🖼️ " + t('imageGenerated', 'Image Generated'),
                   images: [imgPath],
               });
-              const updatedMessages = await invoke<Message[]>("get_messages", {
-                  chatId: activeChatId,
-              });
-              setMessages(updatedMessages);
+              setMessages((prev) => [
+                  ...prev,
+                  {
+                      id: savedMsgId,
+                      chat_id: activeChatId,
+                      role: "system",
+                      content: "🖼️ " + t('imageGenerated', 'Image Generated'),
+                      images: [imgPath],
+                      timestamp: new Date().toISOString(),
+                      swipes: [],
+                      swipe_id: 0,
+                  },
+              ]);
           } else {
               setAttachedImages(prev => [...prev, imgPath]);
           }
@@ -1075,31 +1084,48 @@ const refreshCharacters = async () => {
           console.error("Macro processing failed:", e);
         }
 
-        await invoke("save_message", {
-          chatId: activeChatId,
-          role: "user",
-          content,
-          images: attachedImages.length > 0 ? attachedImages : null,
-        });
-
+        const imagesToAttach = attachedImages.length > 0 ? attachedImages : null;
         setAttachedImages([]);
 
-        const updatedMessages = await invoke<Message[]>("get_messages", {
-          chatId: activeChatId,
-        });
+        const tempUserMsgId = Date.now();
+        const optimisticUserMsg: Message = {
+          id: tempUserMsgId,
+          chat_id: activeChatId,
+          role: "user",
+          content,
+          images: imagesToAttach || undefined,
+          timestamp: new Date().toISOString(),
+          swipes: [content],
+          swipe_id: 0,
+        };
 
-        setMessages([
-          ...updatedMessages,
-          {
-            id: -1,
-            chat_id: activeChatId,
-            role: "char",
-            content: "",
-            timestamp: "",
-            swipes: [],
-            swipe_id: 0,
-          },
-        ]);
+        const botPlaceholder: Message = {
+          id: -1,
+          chat_id: activeChatId,
+          role: "char",
+          content: "",
+          timestamp: new Date().toISOString(),
+          swipes: [],
+          swipe_id: 0,
+        };
+
+        setMessages((prev) => [...prev, optimisticUserMsg, botPlaceholder]);
+
+        try {
+          const savedId = await invoke<number>("save_message", {
+            chatId: activeChatId,
+            role: "user",
+            content,
+            images: imagesToAttach,
+          });
+
+          setMessages((prev) =>
+            prev.map((m) => (m.id === tempUserMsgId ? { ...m, id: savedId } : m))
+          );
+        } catch (e) {
+          console.error("Failed to save message:", e);
+        }
+
         triggerAutoSync(activeChatId);
     } else {
         // Empty send - just show spinner (optimistic bot msg)
@@ -1145,8 +1171,8 @@ const refreshCharacters = async () => {
           await fetchMessages(activeChatId!);
           triggerAutoSync(activeChatId);
 
-          const currentMsgs = await invoke<Message[]>("get_messages", { chatId: activeChatId });
-          const last = currentMsgs[currentMsgs.length - 1];
+          const latestMsgs = await invoke<Message[]>("get_messages_paged", { chatId: activeChatId, limit: 1, offset: 0 });
+          const last = latestMsgs[0];
           if (last && last.role === "char" && checkContentForErrors(last.content)) {
                retryScheduled = attemptAutoRetry(last.content, () => handleRegenerate(last.id));
                return;
@@ -1563,8 +1589,8 @@ const refreshCharacters = async () => {
           janitorUserId
         });        await fetchMessages(activeChatId!);
 
-        const currentMsgs = await invoke<Message[]>("get_messages", { chatId: activeChatId });
-        const last = currentMsgs.find(m => m.id === msgId);
+        const latestMsgs = await invoke<Message[]>("get_messages_paged", { chatId: activeChatId, limit: 5, offset: 0 });
+        const last = latestMsgs.find(m => m.id === msgId) || latestMsgs[0];
         if (last && checkContentForErrors(last.content)) {
              retryScheduled = attemptAutoRetry(last.content, performRegeneration);
              return;
@@ -1803,6 +1829,7 @@ const refreshCharacters = async () => {
         clearTimeout(retryTimeoutRef.current);
         retryTimeoutRef.current = null;
     }
+    generationIdRef.current = 0;
     setIsRetrying(false);
     setIsGenerating(false);
     await invoke("stop_generation");
@@ -1906,6 +1933,14 @@ const refreshCharacters = async () => {
       });
     });
 
+    const unlistenStopped = listen("generation-stopped", () => {
+      setIsGenerating(false);
+      setIsGeneratingImage(false);
+      setImageGenStatus(null);
+      setMessages(prev => prev.filter(m => m.id !== -1));
+      if (activeChatIdRef.current) fetchMessages(activeChatIdRef.current);
+    });
+
     const unlistenFinish = listen("generation_finished", async () => {
       setIsGeneratingImage(false);
       setImageGenStatus(null);
@@ -1957,6 +1992,7 @@ const refreshCharacters = async () => {
       unlistenBackendLog.then((f) => f());
       unlistenSpeaker.then((f) => f());
       unlistenToken.then((f) => f());
+      unlistenStopped.then((f) => f());
       unlistenFinish.then((f) => f());
       unlistenRag.then((f) => f());
       unlistenToast.then((f) => f());

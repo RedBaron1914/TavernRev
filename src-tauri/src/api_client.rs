@@ -13,6 +13,24 @@ fn get_client() -> &'static Client {
     HTTP_CLIENT.get_or_init(Client::new)
 }
 
+async fn send_with_abort<F>(fut: F, abort_token: &Arc<AtomicBool>, err_prefix: &str) -> Result<reqwest::Response, String>
+where
+    F: std::future::Future<Output = Result<reqwest::Response, reqwest::Error>>,
+{
+    let mut fut = std::pin::pin!(fut);
+    loop {
+        if abort_token.load(Ordering::Relaxed) {
+            return Err("Aborted by user".to_string());
+        }
+        tokio::select! {
+            result = &mut fut => {
+                return result.map_err(|e| format!("{}: {}", err_prefix, e.without_url()));
+            }
+            _ = tokio::time::sleep(std::time::Duration::from_millis(50)) => {}
+        }
+    }
+}
+
 // --- Config Structures ---
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -59,6 +77,8 @@ pub struct Preset {
     pub assistant_prefill: String,
     #[serde(default)]
     pub request_images: bool,
+    #[serde(default)]
+    pub send_generated_images: bool,
     #[serde(default)]
     pub send_char_avatar: bool,
     #[serde(default)]
@@ -303,6 +323,7 @@ impl Default for Preset {
             continue_nudge_prompt: String::new(),
             assistant_prefill: String::new(),
             request_images: false,
+            send_generated_images: false,
             send_char_avatar: false,
             send_user_avatar: false,
             char_avatar_prompt: String::new(),
@@ -1175,12 +1196,11 @@ pub async fn generate_google(
     let url = format!("https://generativelanguage.googleapis.com/v1beta/models/{}:streamGenerateContent?key={}&alt=sse", model, api_key.trim());
 
     let mut response_text = String::new();
-    let res = client
-        .post(&url)
-        .json(&req)
-        .send()
-        .await
-        .map_err(|e| format!("Google Request Failed: {}", e.without_url()))?;
+    let res = send_with_abort(
+        client.post(&url).json(&req).send(),
+        &abort_token,
+        "Google Request Failed",
+    ).await?;
 
     if !res.status().is_success() {
         let text = res.text().await.unwrap_or_default();
@@ -1305,14 +1325,16 @@ pub async fn generate_horde(
     println!("--- HORDE PROMPT DEBUG: Sending request... ---");
 
     // 1. Submit Async Request
-    let res = client
-        .post("https://stablehorde.net/api/v2/generate/text/async")
-        .header("apikey", &api_key)
-        .header("Client-Agent", "TavernRev:1.4.0:github.com/TavernRev")
-        .json(&req)
-        .send()
-        .await
-        .map_err(|e| format!("Horde Request Failed: {}", e))?;
+    let res = send_with_abort(
+        client
+            .post("https://stablehorde.net/api/v2/generate/text/async")
+            .header("apikey", &api_key)
+            .header("Client-Agent", "TavernRev:1.4.0:github.com/TavernRev")
+            .json(&req)
+            .send(),
+        &abort_token,
+        "Horde Request Failed",
+    ).await?;
 
     if !res.status().is_success() {
         let status = res.status();
@@ -1414,13 +1436,15 @@ pub async fn generate_stream(
         debug_openai_request(&request)
     );
 
-    let res = client
-        .post(&url)
-        .header("Authorization", format!("Bearer {}", api_key.trim()))
-        .json(&request)
-        .send()
-        .await
-        .map_err(|e| format!("Request failed: {}", e.without_url()))?;
+    let res = send_with_abort(
+        client
+            .post(&url)
+            .header("Authorization", format!("Bearer {}", api_key.trim()))
+            .json(&request)
+            .send(),
+        &abort_token,
+        "Request failed",
+    ).await?;
 
     if !res.status().is_success() {
         return Err(format!("API Error: {}", res.status()));

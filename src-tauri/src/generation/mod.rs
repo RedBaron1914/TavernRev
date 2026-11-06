@@ -50,10 +50,31 @@ async fn perform_generation(
     Ok((final_text, generated_images, ctx.real_char_id, ctx.real_char_name))
 }
 
+fn register_abort_token(gen_state: &tauri::State<GenerationState>) -> Arc<AtomicBool> {
+    let abort_token = Arc::new(AtomicBool::new(false));
+    if let Ok(mut state) = gen_state.0.lock() {
+        if let Some(old_token) = state.take() {
+            old_token.store(true, Ordering::Relaxed);
+        }
+        *state = Some(abort_token.clone());
+    }
+    abort_token
+}
+
+fn clear_abort_token(gen_state: &tauri::State<GenerationState>, token: &Arc<AtomicBool>) {
+    if let Ok(mut state) = gen_state.0.lock() {
+        if let Some(current) = &*state {
+            if Arc::ptr_eq(current, token) {
+                *state = None;
+            }
+        }
+    }
+}
+
 #[tauri::command]
 pub fn stop_generation(app_handle: tauri::AppHandle, gen_state: tauri::State<GenerationState>) {
-    if let Ok(state) = gen_state.0.lock() {
-        if let Some(token) = &*state {
+    if let Ok(mut state) = gen_state.0.lock() {
+        if let Some(token) = state.take() {
             token.store(true, Ordering::Relaxed);
             let _ = app_handle.emit("generation-stopped", ());
         }
@@ -76,20 +97,15 @@ pub async fn generate_reply(
     janitor_session_token: Option<String>,
     janitor_user_id: Option<String>,
 ) -> Result<(), String> {
-    let abort_token = Arc::new(AtomicBool::new(false));
-    if let Ok(mut state) = gen_state.0.lock() {
-        *state = Some(abort_token.clone());
-    }
+    let abort_token = register_abort_token(&gen_state);
 
     let reply_result = perform_generation(
         app_handle.clone(), chat_id, character_id, profile_name, preset_name, user_name,
-        None, false, None, db_state.clone(), abort_token, None, gen_id, forced_speaker_id,
+        None, false, None, db_state.clone(), abort_token.clone(), None, gen_id, forced_speaker_id,
         rag_config, janitor_session_token, janitor_user_id
     ).await;
 
-    if let Ok(mut state) = gen_state.0.lock() {
-        *state = None;
-    }
+    clear_abort_token(&gen_state, &abort_token);
 
     let (reply, generated_images, sender_id, sender_name) = reply_result?;
 
@@ -120,10 +136,7 @@ pub async fn regenerate_reply(
     janitor_session_token: Option<String>,
     janitor_user_id: Option<String>,
 ) -> Result<(), String> {
-    let abort_token = Arc::new(AtomicBool::new(false));
-    if let Ok(mut state) = gen_state.0.lock() {
-        *state = Some(abort_token.clone());
-    }
+    let abort_token = register_abort_token(&gen_state);
 
     let original_sender_id = {
         let conn = db_state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -132,13 +145,11 @@ pub async fn regenerate_reply(
 
     let reply_result = perform_generation(
         app_handle.clone(), chat_id, character_id, profile_name, preset_name, user_name,
-        Some(message_id), false, custom_nudge, db_state.clone(), abort_token, Some(message_id),
+        Some(message_id), false, custom_nudge, db_state.clone(), abort_token.clone(), Some(message_id),
         gen_id, original_sender_id, rag_config, janitor_session_token, janitor_user_id
     ).await;
 
-    if let Ok(mut state) = gen_state.0.lock() {
-        *state = None;
-    }
+    clear_abort_token(&gen_state, &abort_token);
 
     let (reply, generated_images, sender_id, sender_name) = reply_result?;
 
@@ -246,10 +257,7 @@ pub async fn continue_reply(
     janitor_session_token: Option<String>,
     janitor_user_id: Option<String>,
 ) -> Result<String, String> {
-    let abort_token = Arc::new(AtomicBool::new(false));
-    if let Ok(mut state) = gen_state.0.lock() {
-        *state = Some(abort_token.clone());
-    }
+    let abort_token = register_abort_token(&gen_state);
 
     let presets_dir = get_presets_dir(&app_handle);
     let preset_content = fs::read_to_string(presets_dir.join(&preset_name)).map_err(|e| e.to_string())?;
@@ -272,13 +280,11 @@ pub async fn continue_reply(
 
     let reply_result = perform_generation(
         app_handle.clone(), chat_id, character_id, profile_name, preset_name, user_name,
-        Some(message_id), true, nudge, db_state.clone(), abort_token, Some(message_id),
+        Some(message_id), true, nudge, db_state.clone(), abort_token.clone(), Some(message_id),
         gen_id, original_sender_id, rag_config, janitor_session_token, janitor_user_id
     ).await;
 
-    if let Ok(mut state) = gen_state.0.lock() {
-        *state = None;
-    }
+    clear_abort_token(&gen_state, &abort_token);
 
     let (reply, generated_images, sender_id, sender_name) = reply_result?;
 
@@ -367,10 +373,7 @@ pub async fn impersonate_user(
     janitor_session_token: Option<String>,
     janitor_user_id: Option<String>,
 ) -> Result<String, String> {
-    let abort_token = Arc::new(AtomicBool::new(false));
-    if let Ok(mut state) = gen_state.0.lock() {
-        *state = Some(abort_token.clone());
-    }
+    let abort_token = register_abort_token(&gen_state);
 
     let presets_dir = get_presets_dir(&app_handle);
     let preset_content = fs::read_to_string(presets_dir.join(&preset_name)).map_err(|e| e.to_string())?;
@@ -392,13 +395,11 @@ pub async fn impersonate_user(
 
     let reply_result = perform_generation(
         app_handle.clone(), chat_id, character_id, profile_name, preset_name, user_name,
-        None, false, Some(prompt), db_state.clone(), abort_token, None, gen_id, None,
+        None, false, Some(prompt), db_state.clone(), abort_token.clone(), None, gen_id, None,
         rag_config, janitor_session_token, janitor_user_id
     ).await;
 
-    if let Ok(mut state) = gen_state.0.lock() {
-        *state = None;
-    }
+    clear_abort_token(&gen_state, &abort_token);
 
     let (reply, _, _, _) = reply_result?;
     let _ = app_handle.emit("generation_finished", ());

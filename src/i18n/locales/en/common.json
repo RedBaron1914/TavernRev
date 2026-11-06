@@ -452,6 +452,8 @@
   "semistrictTools": "Semi-Strict + Tools",
   "sendCharAvatar": "Send Char Avatar",
   "sendInlineImages": "Send Inline Images",
+  "sendGeneratedImages": "Send Generated Images",
+  "sendGeneratedImagesHelp": "Include AI-generated images back in context for Vision models.",
   "sendUserAvatar": "Send User Avatar",
   "setAsDefault": "Set as Default",
   "settings": "Settings",

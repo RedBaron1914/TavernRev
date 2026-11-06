@@ -173,11 +173,14 @@ pub fn apply_visual_compression(
 
         for (idx, turn) in old_turns.iter().enumerate() {
             let turn_text = match &turn.content {
-                Some(OpenAIContent::Text(t)) => t.as_str(),
-                _ => "",
+                Some(OpenAIContent::Text(t)) => t.clone(),
+                Some(OpenAIContent::Array(parts)) => {
+                    parts.iter().filter_map(|p| p.text.clone()).collect::<Vec<_>>().join("\n")
+                }
+                _ => String::new(),
             };
-            if !turn_text.is_empty() {
-                transcript.push_str(&format!("<turn index=\"{}\" role=\"{}\">\n{}\n</turn>\n\n", idx + 1, turn.role, turn_text));
+            if !turn_text.trim().is_empty() {
+                transcript.push_str(&format!("<turn index=\"{}\" role=\"{}\">\n{}\n</turn>\n\n", idx + 1, turn.role, turn_text.trim()));
                 old_chars += turn_text.chars().count();
             }
         }

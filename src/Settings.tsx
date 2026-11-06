@@ -133,6 +133,7 @@ export type Preset = {
   wi_insertion_strategy: string;
   squash_system_messages: boolean;
   request_images: boolean;
+  send_generated_images?: boolean;
   send_char_avatar: boolean;
   send_user_avatar: boolean;
   char_avatar_prompt: string;

@@ -49,6 +49,7 @@ export const DEFAULT_PRESET_VALUES: Preset = {
   wi_insertion_strategy: "char_first",
   squash_system_messages: false,
   request_images: true,
+  send_generated_images: false,
   send_char_avatar: false,
   send_user_avatar: false,
   char_avatar_prompt: i18next.t('thisIsYourAppearance', 'This is your appearance.'),

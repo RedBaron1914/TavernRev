@@ -142,7 +142,7 @@ export function MessageInput({
         </div>
       )}
 
-      <footer className="p-3 bg-gray-900/80 border-t border-white/10 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
+      <footer className="relative z-20 p-3 bg-gray-900/80 border-t border-white/10 pb-[calc(0.75rem+env(safe-area-inset-bottom))]">
         <input
           type="file"
           ref={fileInputRef}
