@@ -286,6 +286,9 @@ pub async fn generate_image_horde(
             fs::write(&file_path, decoded).map_err(|e| e.to_string())?;
             
             println!("Saved image to {:?}", file_path);
+            let _ = app_handle.emit("image-gen-completed", serde_json::json!({
+                "filename": &filename
+            }));
             
             // Return just the filename so frontend can resolve it relative to attachments dir
             return Ok(filename);
@@ -424,6 +427,9 @@ pub async fn generate_image_auto(
             fs::write(&file_path, decoded).map_err(|e| e.to_string())?;
             
             println!("Saved A1111 image to {:?}", file_path);
+            let _ = app_handle.emit("image-gen-completed", serde_json::json!({
+                "filename": &filename
+            }));
             
             return Ok(filename);
         }
@@ -842,12 +848,18 @@ async fn generate_image_swarm_ws(
                     let preview = progress.get("preview").and_then(|p| p.as_str());
                     let percent_num = (overall * 100.0).round() as i32;
 
-                    let _ = app_handle.emit("image-gen-progress", serde_json::json!({
+                    let mut payload = serde_json::json!({
                         "processing": true,
                         "progress": overall,
-                        "preview": preview,
                         "message": format!("SwarmUI: {}%", percent_num),
-                    }));
+                    });
+                    if let Some(p) = preview {
+                        if !p.is_empty() {
+                            payload["preview"] = serde_json::json!(p);
+                        }
+                    }
+
+                    let _ = app_handle.emit("image-gen-progress", payload);
                 }
 
                 if let Some(backend_status) = val.get("backend_status") {
@@ -909,6 +921,10 @@ async fn generate_image_swarm_ws(
                         fs::write(&file_path, img_bytes).map_err(|e| e.to_string())?;
                         println!("Saved SwarmUI WS image to {:?}", file_path);
                         
+                        let _ = app_handle.emit("image-gen-completed", serde_json::json!({
+                            "filename": &filename
+                        }));
+
                         // Perform graceful WebSocket close handshake to prevent SwarmUI server exceptions
                         let _ = ws_write.send(Message::Close(None)).await;
                         let _ = ws_write.close().await;
@@ -1142,6 +1158,9 @@ pub async fn generate_image_swarm(
                 fs::write(&file_path, img_bytes).map_err(|e| e.to_string())?;
 
                 println!("Saved SwarmUI image to {:?}", file_path);
+                let _ = app_handle.emit("image-gen-completed", serde_json::json!({
+                    "filename": &filename
+                }));
                 return Ok(filename);
             }
         }

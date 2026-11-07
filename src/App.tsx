@@ -281,9 +281,9 @@ const MessageContent = React.memo(({ content, isUser, scale, userName, charName,
                 </div>
             )}
             {liveImageStatus && (
-                <div className="relative mb-3 rounded-xl overflow-hidden border border-indigo-500/40 bg-gray-950/80 shadow-2xl group max-w-md animate-in fade-in zoom-in-95 duration-200">
+                <div className="relative mb-3 rounded-xl overflow-hidden border border-indigo-500/40 bg-gray-950/80 shadow-2xl group max-w-md min-h-[140px] transition-all duration-200">
                     {liveImageStatus.preview ? (
-                        <div className="relative">
+                        <div className="relative min-h-[160px] flex items-center justify-center bg-black/40">
                             <img 
                                 src={formatPreviewSrc(liveImageStatus.preview)!} 
                                 className="w-full max-h-96 object-contain rounded-xl transition-all duration-300 bg-black/40"
@@ -403,14 +403,14 @@ function App() {
         const payload = event.payload;
         if (!payload) return;
         setIsGeneratingImage(true);
-        setImageGenStatus({
-          queue_position: typeof payload.queue_position === 'number' ? payload.queue_position : undefined,
-          wait_time: typeof payload.wait_time === 'number' ? payload.wait_time : undefined,
-          processing: payload.processing === true || (typeof payload.processing === 'number' && payload.processing > 0) || payload.wait_time === 0 || payload.finished > 0,
-          progress: typeof payload.progress === 'number' ? payload.progress : (typeof payload.overall_percent === 'number' ? payload.overall_percent : undefined),
-          message: payload.message,
-          preview: payload.preview,
-        });
+        setImageGenStatus(prev => ({
+          queue_position: typeof payload.queue_position === 'number' ? payload.queue_position : prev?.queue_position,
+          wait_time: typeof payload.wait_time === 'number' ? payload.wait_time : prev?.wait_time,
+          processing: payload.processing ?? (typeof payload.processing === 'number' && payload.processing > 0) ?? (payload.wait_time === 0 || payload.finished > 0) ?? prev?.processing ?? true,
+          progress: typeof payload.progress === 'number' ? payload.progress : (typeof payload.overall_percent === 'number' ? payload.overall_percent : prev?.progress),
+          message: payload.message || prev?.message,
+          preview: payload.preview ? payload.preview : prev?.preview,
+        }));
       });
     };
     setupListener();
@@ -1179,6 +1179,8 @@ const refreshCharacters = async () => {
                return;
           }
         } catch (e: any) {
+            setIsGeneratingImage(false);
+            setImageGenStatus(null);
             localErrStr = e.toString();
             
             // Clean up ghost message on error
@@ -1227,6 +1229,8 @@ const refreshCharacters = async () => {
             if (generationIdRef.current === genId && !retryScheduled && !localErrStr.includes("MANUAL_ROUTING_REQUIRED")) {
                 setIsGenerating(false);
                 setIsRetrying(false);
+                setIsGeneratingImage(false);
+                setImageGenStatus(null);
             }
         }
     };
@@ -1597,6 +1601,8 @@ const refreshCharacters = async () => {
              return;
         }
       } catch (e: any) {
+        setIsGeneratingImage(false);
+        setImageGenStatus(null);
         const errStr = e.toString();
         if (errStr.includes("Aborted")) {
             addToast(t('regenerationStopped', 'Regeneration stopped.'), "info");
@@ -1612,6 +1618,8 @@ const refreshCharacters = async () => {
         if (generationIdRef.current === genId && !retryScheduled) {
             setIsGenerating(false);
             setIsRetrying(false);
+            setIsGeneratingImage(false);
+            setImageGenStatus(null);
         }
       }
     };
@@ -1654,6 +1662,8 @@ const refreshCharacters = async () => {
              return;
         }
       } catch (e: any) {
+        setIsGeneratingImage(false);
+        setImageGenStatus(null);
         const errStr = e.toString();
         if (errStr.includes("Aborted")) {
             addToast(t('continueStopped', 'Continue stopped.'), "info");
@@ -1669,6 +1679,8 @@ const refreshCharacters = async () => {
         if (generationIdRef.current === genId && !retryScheduled) {
             setIsGenerating(false);
             setIsRetrying(false);
+            setIsGeneratingImage(false);
+            setImageGenStatus(null);
         }
       }
     };
@@ -1982,6 +1994,39 @@ const refreshCharacters = async () => {
         setIsToolImageGen(true);
     });
 
+    const unlistenImgCompleted = listen<{ filename: string }>("image-gen-completed", (e) => {
+        const filename = e.payload?.filename;
+        if (!filename) return;
+        setIsGeneratingImage(false);
+        setImageGenStatus(null);
+        setMessages(prev => {
+            const last = prev[prev.length - 1];
+            if (last && (last.role === "char" || last.id === -1)) {
+                const existing = last.images || [];
+                if (!existing.includes(filename)) {
+                    return [
+                        ...prev.slice(0, -1),
+                        { ...last, images: [...existing, filename] }
+                    ];
+                }
+            }
+            return prev;
+        });
+    });
+
+    const unlistenImgReset = listen("image-gen-reset", () => {
+        setIsGeneratingImage(false);
+        setImageGenStatus(null);
+    });
+
+    const unlistenImgFailed = listen<{ error?: string }>("image-gen-failed", (e) => {
+        setIsGeneratingImage(false);
+        setImageGenStatus(null);
+        if (e.payload?.error) {
+            addToast(t('imageGenerationFailed', 'Image generation failed: ') + e.payload.error, "error");
+        }
+    });
+
     return () => {
       unlistenBackendLog.then((f) => f());
       unlistenSpeaker.then((f) => f());
@@ -1994,6 +2039,9 @@ const refreshCharacters = async () => {
       unlistenStyle.then((f) => f());
       unlistenPopup.then((f) => f());
       unlistenPromptImage.then((f) => f());
+      unlistenImgCompleted.then((f) => f());
+      unlistenImgReset.then((f) => f());
+      unlistenImgFailed.then((f) => f());
     };
   }, [fetchMessages]);
 

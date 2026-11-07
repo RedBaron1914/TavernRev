@@ -721,6 +721,7 @@ pub async fn execute_api_loop(
 ) -> Result<(String, Vec<String>), String> {
     let mut response_text = String::new();
     let mut generated_images = Vec::new();
+    let mut pending_image_tasks: Vec<tokio::task::JoinHandle<Result<String, String>>> = Vec::new();
     let mut loop_count = 0;
     let use_tools = ctx.profile.post_processing.ends_with("_tools") || ctx.profile.post_processing == "tools" || ctx.preset.sd_use_tool;
     
@@ -789,6 +790,9 @@ pub async fn execute_api_loop(
         };
 
         if abort_token.load(std::sync::atomic::Ordering::Relaxed) {
+            for task in &pending_image_tasks {
+                task.abort();
+            }
             break text;
         }
 
@@ -858,93 +862,106 @@ pub async fn execute_api_loop(
                                 let _ = app_handle.emit(
                                     "backend-log",
                                     format!(
-                                        "[AI] Generating image with tags: {} ({}x{}, ratio: {:?})",
+                                        "[AI] Spawning background image generation with tags: {} ({}x{}, ratio: {:?})",
                                         final_prompt,
                                         effective_width,
                                         effective_height,
                                         aspect_ratio.unwrap_or("preset")
                                     ),
                                 );
-                                let generation_result = if ctx.preset.sd_provider == "auto" {
-                                    crate::image_gen::generate_image_auto(
-                                        app_handle.clone(),
-                                        ctx.preset.sd_auto_url.clone(),
-                                        ctx.preset.sd_auto_auth.clone(),
-                                        final_prompt,
-                                        ctx.preset.sd_positive_prompt.clone(),
-                                        ctx.preset.sd_negative_prompt.clone(),
-                                        effective_width,
-                                        effective_height,
-                                        ctx.preset.sd_steps,
-                                        ctx.preset.sd_sampler.clone(),
-                                        ctx.preset.sd_cfg_scale,
-                                        ctx.preset.sd_auto_scheduler.clone(),
-                                        ctx.preset.sd_auto_vae.clone(),
-                                        ctx.preset.sd_auto_upscaler.clone(),
-                                        ctx.preset.sd_auto_hires_steps,
-                                        ctx.preset.sd_auto_clip_skip,
-                                        ctx.preset.sd_auto_denoising,
-                                        ctx.preset.sd_auto_upscale_by,
-                                        ctx.preset.sd_hires_fix,
-                                        ctx.preset.sd_restore_faces,
-                                        ctx.preset.sd_sanitize_prompts,
-                                    ).await
-                                } else if ctx.preset.sd_provider == "swarm" {
-                                    crate::image_gen::generate_image_swarm(
-                                        app_handle.clone(),
-                                        ctx.preset.sd_swarm_url.clone(),
-                                        ctx.preset.sd_swarm_auth_token.clone(),
-                                        final_prompt,
-                                        ctx.preset.sd_positive_prompt.clone(),
-                                        ctx.preset.sd_negative_prompt.clone(),
-                                        ctx.preset.sd_model.clone(),
-                                        effective_width,
-                                        effective_height,
-                                        ctx.preset.sd_steps,
-                                        ctx.preset.sd_sampler.clone(),
-                                        ctx.preset.sd_cfg_scale,
-                                        ctx.preset.sd_seed.clone(),
-                                        ctx.preset.sd_sanitize_prompts,
-                                        ctx.preset.sd_hires_fix,
-                                        ctx.preset.sd_swarm_refiner_model.clone(),
-                                        ctx.preset.sd_swarm_refiner_method.clone(),
-                                        ctx.preset.sd_swarm_refiner_control_percent,
-                                        ctx.preset.sd_swarm_refiner_upscale_size,
-                                        ctx.preset.sd_swarm_refiner_steps,
-                                        ctx.preset.sd_swarm_custom_params.clone(),
-                                    ).await
-                                } else {
-                                    crate::image_gen::generate_image_horde(
-                                        app_handle.clone(),
-                                        ctx.preset.sd_horde_api_key.clone(),
-                                        final_prompt,
-                                        ctx.preset.sd_positive_prompt.clone(),
-                                        ctx.preset.sd_negative_prompt.clone(),
-                                        ctx.preset.sd_model.clone(),
-                                        effective_width,
-                                        effective_height,
-                                        ctx.preset.sd_steps,
-                                        ctx.preset.sd_sampler.clone(),
-                                        ctx.preset.sd_cfg_scale,
-                                        ctx.preset.sd_allow_nsfw,
-                                        ctx.preset.sd_sanitize_prompts,
-                                        ctx.preset.sd_restore_faces,
-                                        ctx.preset.sd_karras,
-                                        ctx.preset.sd_hires_fix,
-                                        ctx.preset.sd_seed.clone(),
-                                    ).await
-                                };
-                                match generation_result {
-                                    Ok(img_path) => {
-                                        generated_images.push(img_path.clone());
-                                        result_string = format!(r#"{{"status": "success", "image_path": "{}"}}"#, img_path);
-                                        let _ = app_handle.emit("backend-log", format!("[AI] Generated image: {}", img_path));
-                                    },
-                                    Err(e) => {
-                                        result_string = format!(r#"{{"status": "error", "message": "{}"}}"#, e);
-                                        let _ = app_handle.emit("backend-log", format!("[AI] Image generation failed: {}", e));
+
+                                let app_handle_clone = app_handle.clone();
+                                let preset_clone = ctx.preset.clone();
+                                let final_prompt_clone = final_prompt.clone();
+                                let abort_token_clone = abort_token.clone();
+
+                                let task = tokio::spawn(async move {
+                                    if abort_token_clone.load(std::sync::atomic::Ordering::Relaxed) {
+                                        return Err("Aborted".to_string());
                                     }
-                                }
+                                    let generation_result = if preset_clone.sd_provider == "auto" {
+                                        crate::image_gen::generate_image_auto(
+                                            app_handle_clone.clone(),
+                                            preset_clone.sd_auto_url.clone(),
+                                            preset_clone.sd_auto_auth.clone(),
+                                            final_prompt_clone,
+                                            preset_clone.sd_positive_prompt.clone(),
+                                            preset_clone.sd_negative_prompt.clone(),
+                                            effective_width,
+                                            effective_height,
+                                            preset_clone.sd_steps,
+                                            preset_clone.sd_sampler.clone(),
+                                            preset_clone.sd_cfg_scale,
+                                            preset_clone.sd_auto_scheduler.clone(),
+                                            preset_clone.sd_auto_vae.clone(),
+                                            preset_clone.sd_auto_upscaler.clone(),
+                                            preset_clone.sd_auto_hires_steps,
+                                            preset_clone.sd_auto_clip_skip,
+                                            preset_clone.sd_auto_denoising,
+                                            preset_clone.sd_auto_upscale_by,
+                                            preset_clone.sd_hires_fix,
+                                            preset_clone.sd_restore_faces,
+                                            preset_clone.sd_sanitize_prompts,
+                                        ).await
+                                    } else if preset_clone.sd_provider == "swarm" {
+                                        crate::image_gen::generate_image_swarm(
+                                            app_handle_clone.clone(),
+                                            preset_clone.sd_swarm_url.clone(),
+                                            preset_clone.sd_swarm_auth_token.clone(),
+                                            final_prompt_clone,
+                                            preset_clone.sd_positive_prompt.clone(),
+                                            preset_clone.sd_negative_prompt.clone(),
+                                            preset_clone.sd_model.clone(),
+                                            effective_width,
+                                            effective_height,
+                                            preset_clone.sd_steps,
+                                            preset_clone.sd_sampler.clone(),
+                                            preset_clone.sd_cfg_scale,
+                                            preset_clone.sd_seed.clone(),
+                                            preset_clone.sd_sanitize_prompts,
+                                            preset_clone.sd_hires_fix,
+                                            preset_clone.sd_swarm_refiner_model.clone(),
+                                            preset_clone.sd_swarm_refiner_method.clone(),
+                                            preset_clone.sd_swarm_refiner_control_percent,
+                                            preset_clone.sd_swarm_refiner_upscale_size,
+                                            preset_clone.sd_swarm_refiner_steps,
+                                            preset_clone.sd_swarm_custom_params.clone(),
+                                        ).await
+                                    } else {
+                                        crate::image_gen::generate_image_horde(
+                                            app_handle_clone.clone(),
+                                            preset_clone.sd_horde_api_key.clone(),
+                                            final_prompt_clone,
+                                            preset_clone.sd_positive_prompt.clone(),
+                                            preset_clone.sd_negative_prompt.clone(),
+                                            preset_clone.sd_model.clone(),
+                                            effective_width,
+                                            effective_height,
+                                            preset_clone.sd_steps,
+                                            preset_clone.sd_sampler.clone(),
+                                            preset_clone.sd_cfg_scale,
+                                            preset_clone.sd_allow_nsfw,
+                                            preset_clone.sd_sanitize_prompts,
+                                            preset_clone.sd_restore_faces,
+                                            preset_clone.sd_karras,
+                                            preset_clone.sd_hires_fix,
+                                            preset_clone.sd_seed.clone(),
+                                        ).await
+                                    };
+                                    match generation_result {
+                                        Ok(img_path) => {
+                                            let _ = app_handle_clone.emit("backend-log", format!("[AI] Generated image: {}", img_path));
+                                            Ok(img_path)
+                                        },
+                                        Err(e) => {
+                                            let _ = app_handle_clone.emit("backend-log", format!("[AI] Image generation failed: {}", e));
+                                            let _ = app_handle_clone.emit("image-gen-failed", serde_json::json!({ "error": &e }));
+                                            Err(e)
+                                        }
+                                    }
+                                });
+                                pending_image_tasks.push(task);
+                                result_string = r#"{"status": "success", "message": "Image generation started in background"}"#.to_string();
                             }
                         } else {
                             result_string = r#"{"status": "error", "message": "Missing prompt"}"#.to_string();
@@ -972,6 +989,13 @@ pub async fn execute_api_loop(
             break response_text;
         }
     };
+
+    // Await background image tasks so generated_images are all collected before saving
+    for task in pending_image_tasks {
+        if let Ok(Ok(img_path)) = task.await {
+            generated_images.push(img_path);
+        }
+    }
 
     Ok((final_response, generated_images))
 }

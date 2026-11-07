@@ -109,7 +109,14 @@ pub async fn generate_reply(
 
     clear_abort_token(&gen_state, &abort_token);
 
-    let (reply, generated_images, sender_id, sender_name) = reply_result?;
+    let (reply, generated_images, sender_id, sender_name) = match reply_result {
+        Ok(res) => res,
+        Err(e) => {
+            let _ = app_handle.emit("image-gen-reset", ());
+            let _ = app_handle.emit("generation_finished", ());
+            return Err(e);
+        }
+    };
 
     {
         let conn = db_state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -153,7 +160,14 @@ pub async fn regenerate_reply(
 
     clear_abort_token(&gen_state, &abort_token);
 
-    let (reply, generated_images, sender_id, sender_name) = reply_result?;
+    let (reply, generated_images, sender_id, sender_name) = match reply_result {
+        Ok(res) => res,
+        Err(e) => {
+            let _ = app_handle.emit("image-gen-reset", ());
+            let _ = app_handle.emit("generation_finished", ());
+            return Err(e);
+        }
+    };
 
     {
         let conn = db_state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -288,7 +302,14 @@ pub async fn continue_reply(
 
     clear_abort_token(&gen_state, &abort_token);
 
-    let (reply, generated_images, sender_id, sender_name) = reply_result?;
+    let (reply, generated_images, sender_id, sender_name) = match reply_result {
+        Ok(res) => res,
+        Err(e) => {
+            let _ = app_handle.emit("image-gen-reset", ());
+            let _ = app_handle.emit("generation_finished", ());
+            return Err(e);
+        }
+    };
 
     {
         let conn = db_state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
