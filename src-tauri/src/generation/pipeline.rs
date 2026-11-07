@@ -194,6 +194,7 @@ pub fn load_context(
             name: m.sender_name,
             images: m.images,
             db_id: Some(m.id),
+            exclude_from_visual_compression: false,
         }
     }).collect();
 
@@ -231,7 +232,7 @@ pub async fn prepare_prompt(
     db_state: &tauri::State<'_, DbState>,
     janitor_session_token: Option<String>,
     janitor_user_id: Option<String>,
-) -> Result<(Vec<api_client::OpenAIMessage>, script_engine::Evaluator), String> {
+) -> Result<(Vec<api_client::OpenAIMessage>, script_engine::Evaluator, String, String), String> {
     let regex_scripts = {
         let conn = db_state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         database::get_regex_scripts(&conn).unwrap_or_default()
@@ -297,6 +298,7 @@ pub async fn prepare_prompt(
                                         marker: None,
                                         forbid_overrides: false,
                                         injection_trigger: Vec::new(),
+                                        exclude_from_visual_compression: false,
                                     });
                                 } else {
                                     let no_delta_log = "[Janitor] Prompt received from Janitor, but no new lorebook delta was triggered.".to_string();
@@ -360,6 +362,7 @@ pub async fn prepare_prompt(
             name: None,
             images: None,
             db_id: None,
+            exclude_from_visual_compression: false,
         });
     }
 
@@ -397,6 +400,7 @@ pub async fn prepare_prompt(
                             marker: None,
                             forbid_overrides: false,
                             injection_trigger: vec![],
+                            exclude_from_visual_compression: false,
                         });
                         
                         #[derive(serde::Serialize, Clone)]
@@ -422,6 +426,7 @@ pub async fn prepare_prompt(
             marker: None,
             forbid_overrides: false,
             injection_trigger: vec![],
+            exclude_from_visual_compression: false,
         });
     }
 
@@ -460,6 +465,7 @@ pub async fn prepare_prompt(
                 marker: None,
                 forbid_overrides: false,
                 injection_trigger: vec![],
+                exclude_from_visual_compression: false,
             });
         }
     }
@@ -563,7 +569,7 @@ pub async fn prepare_prompt(
             let path = avatars_dir.join(&ctx.char_obj.avatar);
             if let Some(b64) = load_image_base64(&path) {
                 let prompt = ctx.preset.char_avatar_prompt.replace("{{char}}", &ctx.char_obj.name).replace("{{user}}", &ctx.user_name);
-                visual_msgs.push(prompt_engine::Message { role: "user".to_string(), content: prompt, name: None, images: Some(vec![b64]), db_id: None });
+                visual_msgs.push(prompt_engine::Message { role: "user".to_string(), content: prompt, name: None, images: Some(vec![b64]), db_id: None, exclude_from_visual_compression: false });
             }
         }
         
@@ -571,7 +577,7 @@ pub async fn prepare_prompt(
             let path = avatars_dir.join(&ctx.user_avatar);
             if let Some(b64) = load_image_base64(&path) {
                 let prompt = ctx.preset.user_avatar_prompt.replace("{{char}}", &ctx.char_obj.name).replace("{{user}}", &ctx.user_name);
-                visual_msgs.push(prompt_engine::Message { role: "user".to_string(), content: prompt, name: None, images: Some(vec![b64]), db_id: None });            }
+                visual_msgs.push(prompt_engine::Message { role: "user".to_string(), content: prompt, name: None, images: Some(vec![b64]), db_id: None, exclude_from_visual_compression: false });            }
         }
         
         let insert_idx = messages.iter().position(|m| m.role != "system").unwrap_or(messages.len());
@@ -594,6 +600,7 @@ pub async fn prepare_prompt(
             name: None,
             images: None,
             db_id: None,
+            exclude_from_visual_compression: false,
         });
     }
 
@@ -602,6 +609,8 @@ pub async fn prepare_prompt(
         "semi_strict" | "strict" | "semi_strict_tools" | "strict_tools" => { messages = transformers::enforce_alternating_roles(messages); },
         _ => { if ctx.preset.squash_system_messages { messages = transformers::merge_consecutive_roles(messages); } }
     }
+
+    let prepared_prompt = messages.iter().map(|m| format!("[{}] {}", m.role, m.content)).collect::<Vec<_>>().join("\n\n");
 
     let final_messages: Vec<api_client::OpenAIMessage> = messages.iter().map(|m| {
         let content = if ctx.preset.request_images {
@@ -646,6 +655,7 @@ pub async fn prepare_prompt(
             content: Some(content),
             tool_calls: None,
             tool_call_id: None,
+            exclude_from_visual_compression: m.exclude_from_visual_compression,
         }
     }).collect();
 
@@ -671,7 +681,32 @@ pub async fn prepare_prompt(
         final_messages
     };
 
-    Ok((final_messages, evaluator))
+    let actual_prompt = final_messages.iter().map(|m| {
+        match &m.content {
+            Some(api_client::OpenAIContent::Text(text)) => {
+                format!("[{}] {}", m.role, text)
+            }
+            Some(api_client::OpenAIContent::Array(parts)) => {
+                let mut part_strs = Vec::new();
+                for part in parts {
+                    if let Some(t) = &part.text {
+                        part_strs.push(t.clone());
+                    } else if let Some(img) = &part.image_url {
+                        let len_kb = if img.url.starts_with("data:") {
+                            (img.url.len() * 3 / 4) / 1024
+                        } else {
+                            0
+                        };
+                        part_strs.push(format!("[🖼️ Image Context: ~{} KB]", len_kb));
+                    }
+                }
+                format!("[{}]\n{}", m.role, part_strs.join("\n"))
+            }
+            None => format!("[{}] <Empty>", m.role),
+        }
+    }).collect::<Vec<_>>().join("\n\n");
+
+    Ok((final_messages, evaluator, prepared_prompt, actual_prompt))
 }
 
 pub async fn execute_api_loop(
@@ -681,6 +716,8 @@ pub async fn execute_api_loop(
     abort_token: Arc<AtomicBool>,
     gen_id: u64,
     target_msg_id: Option<i64>,
+    prepared_prompt: String,
+    actual_prompt: String,
 ) -> Result<(String, Vec<String>), String> {
     let mut response_text = String::new();
     let mut generated_images = Vec::new();
@@ -701,17 +738,14 @@ pub async fn execute_api_loop(
             None 
         };
 
-        let prompt_log = format!("[AI] Prompt Sent to API (Loop {}):\n{}", loop_count, final_messages.iter().map(|m| {
-            let t = match &m.content {
-                Some(api_client::OpenAIContent::Text(text)) => text.clone(),
-                _ => "<Complex Content>".to_string()
-            };
-            format!("[{}] {}", m.role, t)
-        }).collect::<Vec<_>>().join("\n"));
+        let prompt_log = format!("[AI] Prompt Sent to API (Loop {}):\n{}", loop_count, actual_prompt);
         
         println!("{}", prompt_log);
         if let Some(state) = app_handle.try_state::<LastPrompt>() {
-            if let Ok(mut lock) = state.0.lock() { *lock = prompt_log.clone(); }
+            if let Ok(mut lock) = state.0.lock() {
+                lock.prepared_prompt = prepared_prompt.clone();
+                lock.actual_prompt = actual_prompt.clone();
+            }
         }
         let _ = app_handle.emit("backend-log", prompt_log);
 
@@ -768,6 +802,7 @@ pub async fn execute_api_loop(
                 content: assistant_content,
                 tool_calls: Some(calls.clone()),
                 tool_call_id: None,
+                exclude_from_visual_compression: false,
             });
 
             for tc in calls {
@@ -876,6 +911,7 @@ pub async fn execute_api_loop(
                                         ctx.preset.sd_swarm_refiner_control_percent,
                                         ctx.preset.sd_swarm_refiner_upscale_size,
                                         ctx.preset.sd_swarm_refiner_steps,
+                                        ctx.preset.sd_swarm_custom_params.clone(),
                                     ).await
                                 } else {
                                     crate::image_gen::generate_image_horde(
@@ -925,6 +961,7 @@ pub async fn execute_api_loop(
                     content: Some(api_client::OpenAIContent::Text(result_string)),
                     tool_calls: None,
                     tool_call_id: Some(tc.id),
+                    exclude_from_visual_compression: false,
                 });
             }
             

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::sync::OnceLock;
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 static HTTP_CLIENT: OnceLock<Client> = OnceLock::new();
 
@@ -153,6 +153,8 @@ pub struct Preset {
     pub sd_swarm_refiner_upscale_size: f32,
     #[serde(default)]
     pub sd_swarm_refiner_steps: i32,
+    #[serde(default)]
+    pub sd_swarm_custom_params: Option<serde_json::Value>,
     #[serde(default)]
     pub sd_use_tool: bool,
     #[serde(default)]
@@ -361,6 +363,7 @@ impl Default for Preset {
             sd_swarm_refiner_control_percent: default_sd_swarm_refiner_control_percent(),
             sd_swarm_refiner_upscale_size: default_sd_swarm_refiner_upscale_size(),
             sd_swarm_refiner_steps: 0,
+            sd_swarm_custom_params: None,
             sd_use_tool: false,
             sd_edit_prompts: false,
             sd_provider: default_sd_provider(),
@@ -458,6 +461,8 @@ pub struct ImageGenPreset {
     pub sd_swarm_refiner_upscale_size: f32,
     #[serde(default)]
     pub sd_swarm_refiner_steps: i32,
+    #[serde(default)]
+    pub sd_swarm_custom_params: Option<serde_json::Value>,
     // Horde
     #[serde(default = "default_sd_horde_api_key")]
     pub sd_horde_api_key: String,
@@ -505,6 +510,7 @@ impl Default for ImageGenPreset {
             sd_swarm_refiner_control_percent: default_sd_swarm_refiner_control_percent(),
             sd_swarm_refiner_upscale_size: default_sd_swarm_refiner_upscale_size(),
             sd_swarm_refiner_steps: 0,
+            sd_swarm_custom_params: None,
             sd_horde_api_key: default_sd_horde_api_key(),
             sd_use_tool: false,
             sd_edit_prompts: false,
@@ -619,6 +625,13 @@ pub struct OpenAIFunctionCall {
     pub arguments: String,
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct PromptDebugInfo {
+    pub prepared_prompt: String,
+    pub actual_prompt: String,
+    pub true_json: String,
+}
+
 #[derive(Serialize, Debug, Clone)]
 pub struct OpenAIMessage {
     pub role: String,
@@ -628,6 +641,8 @@ pub struct OpenAIMessage {
     pub tool_calls: Option<Vec<OpenAIToolCall>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_call_id: Option<String>,
+    #[serde(default, skip_serializing)]
+    pub exclude_from_visual_compression: bool,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -1188,10 +1203,17 @@ pub async fn generate_google(
         tools: google_tools,
     };
 
+    let json_debug = debug_google_request(&req);
     println!(
         "--- GOOGLE PROMPT DEBUG ---\n{}\n--- END PROMPT ---",
-        debug_google_request(&req)
+        &json_debug
     );
+    if let Some(state) = app_handle.try_state::<crate::LastPrompt>() {
+        if let Ok(mut lock) = state.0.lock() {
+            lock.true_json = json_debug.clone();
+            let _ = app_handle.emit("prompt-debug-update", &*lock);
+        }
+    }
 
     let url = format!("https://generativelanguage.googleapis.com/v1beta/models/{}:streamGenerateContent?key={}&alt=sse", model, api_key.trim());
 
@@ -1321,6 +1343,14 @@ pub async fn generate_horde(
         },
     };
 
+    let json_debug = serde_json::to_string_pretty(&req).unwrap_or_default();
+    if let Some(state) = app_handle.try_state::<crate::LastPrompt>() {
+        if let Ok(mut lock) = state.0.lock() {
+            lock.true_json = json_debug;
+            let _ = app_handle.emit("prompt-debug-update", &*lock);
+        }
+    }
+
     // println!("--- HORDE PROMPT DEBUG ---\n{}\n--- END PROMPT ---", serde_json::to_string_pretty(&req).unwrap_or_default());
     println!("--- HORDE PROMPT DEBUG: Sending request... ---");
 
@@ -1431,10 +1461,17 @@ pub async fn generate_stream(
     let mut tool_calls_map: std::collections::HashMap<usize, OpenAIToolCall> =
         std::collections::HashMap::new();
 
+    let json_debug = debug_openai_request(&request);
     println!(
         "--- OPENAI PROMPT DEBUG ---\n{}\n--- END PROMPT ---",
-        debug_openai_request(&request)
+        &json_debug
     );
+    if let Some(state) = app_handle.try_state::<crate::LastPrompt>() {
+        if let Ok(mut lock) = state.0.lock() {
+            lock.true_json = json_debug.clone();
+            let _ = app_handle.emit("prompt-debug-update", &*lock);
+        }
+    }
 
     let res = send_with_abort(
         client
@@ -1572,7 +1609,7 @@ pub async fn generate_stream(
     Ok((response_text, final_tool_calls))
 }
 
-fn debug_openai_request(req: &OpenAIRequest) -> String {
+pub fn debug_openai_request(req: &OpenAIRequest) -> String {
     let mut val = serde_json::to_value(req).unwrap_or(serde_json::Value::Null);
     if let Some(msgs) = val.get_mut("messages").and_then(|m| m.as_array_mut()) {
         for msg in msgs {
@@ -1666,12 +1703,14 @@ mod tests {
             content: None,
             tool_calls: Some(vec![tc]),
             tool_call_id: None,
+            exclude_from_visual_compression: false,
         };
 
         let json = serde_json::to_string(&msg).map_err(|e| e.to_string())?;
         assert!(json.contains("tool_calls"));
         assert!(json.contains("get_system_time"));
         assert!(!json.contains("tool_call_id"));
+        assert!(!json.contains("exclude_from_visual_compression"));
         Ok(())
     }
 
@@ -1682,6 +1721,7 @@ mod tests {
             content: Some(OpenAIContent::Text("Current time is 12:00".to_string())),
             tool_calls: None,
             tool_call_id: Some("call_123".to_string()),
+            exclude_from_visual_compression: false,
         };
 
         let json = serde_json::to_string(&msg).map_err(|e| e.to_string())?;

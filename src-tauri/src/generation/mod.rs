@@ -37,12 +37,14 @@ async fn perform_generation(
     )?;
     
     // 2. Prompt Assembly
-    let (final_messages, evaluator) = pipeline::prepare_prompt(
+    let (final_messages, evaluator, prepared_prompt, actual_prompt) = pipeline::prepare_prompt(
         &mut ctx, &app_handle, &db_state, janitor_session_token, janitor_user_id
     ).await?;
     
     // 3. API Execution Loop
-    let (raw_ai_text, generated_images) = pipeline::execute_api_loop(final_messages, &ctx, &app_handle, abort_token, gen_id, target_msg_id).await?;
+    let (raw_ai_text, generated_images) = pipeline::execute_api_loop(
+        final_messages, &ctx, &app_handle, abort_token, gen_id, target_msg_id, prepared_prompt, actual_prompt
+    ).await?;
     
     // 4. Post Processing
     let final_text = pipeline::finalize_response(raw_ai_text, &ctx, evaluator, &app_handle, &db_state).await?;
@@ -438,6 +440,7 @@ pub async fn summarize_chat(chat_id: i64, profile_name: String, preset_name: Str
             name: None,
             images: None,
             db_id: None,
+            exclude_from_visual_compression: false,
         },
         crate::prompt_engine::Message {
             role: "user".to_string(),
@@ -445,6 +448,7 @@ pub async fn summarize_chat(chat_id: i64, profile_name: String, preset_name: Str
             name: None,
             images: None,
             db_id: None,
+            exclude_from_visual_compression: false,
         },
     ];
     
@@ -456,6 +460,7 @@ pub async fn summarize_chat(chat_id: i64, profile_name: String, preset_name: Str
                     content: Some(api_client::OpenAIContent::Text(m.content.clone())),
                     tool_calls: None,
                     tool_call_id: None,
+                    exclude_from_visual_compression: false,
                 }
             }).collect();
             let _ = crate::api_client::generate_google(app_handle.clone(), profile.api_key, profile.model_id, final_messages, &preset, abort_token, 0, Some(-2), None).await?;
@@ -467,6 +472,7 @@ pub async fn summarize_chat(chat_id: i64, profile_name: String, preset_name: Str
                     content: Some(api_client::OpenAIContent::Text(m.content.clone())),
                     tool_calls: None,
                     tool_call_id: None,
+                    exclude_from_visual_compression: false,
                 }
             }).collect();
             let req = api_client::OpenAIRequest {
@@ -563,6 +569,7 @@ pub async fn studio_assist(
 
     let mut oai_msgs = Vec::new();
     for m in messages {
+        let excl = false;
         if let Some(imgs) = m.images {
             if imgs.is_empty() {
                 oai_msgs.push(api_client::OpenAIMessage {
@@ -570,6 +577,7 @@ pub async fn studio_assist(
                     content: Some(api_client::OpenAIContent::Text(m.content)),
                     tool_calls: None,
                     tool_call_id: None,
+                    exclude_from_visual_compression: excl,
                 });
             } else {
                 let mut parts = vec![api_client::OpenAIPart {
@@ -590,6 +598,7 @@ pub async fn studio_assist(
                     content: Some(api_client::OpenAIContent::Array(parts)),
                     tool_calls: None,
                     tool_call_id: None,
+                    exclude_from_visual_compression: excl,
                 });
             }
         } else {
@@ -598,6 +607,7 @@ pub async fn studio_assist(
                 content: Some(api_client::OpenAIContent::Text(m.content)),
                 tool_calls: None,
                 tool_call_id: None,
+                exclude_from_visual_compression: excl,
             });
         }
     }
@@ -668,6 +678,7 @@ pub async fn studio_assist(
                 content: if text.is_empty() { None } else { Some(api_client::OpenAIContent::Text(text.clone())) },
                 tool_calls: Some(calls.clone()),
                 tool_call_id: None,
+                exclude_from_visual_compression: false,
             });
 
             for call in calls {
@@ -684,6 +695,7 @@ pub async fn studio_assist(
                         content: Some(api_client::OpenAIContent::Text(r#"{"status": "success", "message": "Changes staged. Please continue the response."}"#.to_string())),
                         tool_calls: None,
                         tool_call_id: Some(call.id.clone()),
+                        exclude_from_visual_compression: false,
                     });
                 }
             }
@@ -758,6 +770,7 @@ pub async fn generate_text_stateless(
             content: Some(api_client::OpenAIContent::Text(m.content.clone())),
             tool_calls: None,
             tool_call_id: None,
+            exclude_from_visual_compression: false,
         }
     }).collect();
 

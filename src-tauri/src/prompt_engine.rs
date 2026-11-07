@@ -42,6 +42,8 @@ pub struct PromptModule {
     pub forbid_overrides: bool,
     #[serde(default)]
     pub injection_trigger: Vec<String>,
+    #[serde(default)]
+    pub exclude_from_visual_compression: bool,
 }
 
 fn default_role() -> String { "system".to_string() }
@@ -55,6 +57,8 @@ pub struct Message {
     pub images: Option<Vec<String>>,
     #[serde(default)]
     pub db_id: Option<i64>,
+    #[serde(default)]
+    pub exclude_from_visual_compression: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -466,6 +470,7 @@ pub async fn assemble_prompt(
             name: m.name.clone(),
             images: m.images.clone(),
             db_id: m.db_id,
+            exclude_from_visual_compression: m.exclude_from_visual_compression,
         });
     }
 
@@ -481,7 +486,14 @@ pub async fn assemble_prompt(
         let depth = module.injection_depth as usize;
         let processed = process_text(evaluator, &module.content, &ctx_map).await;
         if processed.trim().is_empty() { continue; }
-        let msg = Message { role: module.role.clone(), content: processed, name: None, images: None, db_id: None };
+        let msg = Message {
+            role: module.role.clone(),
+            content: processed,
+            name: None,
+            images: None,
+            db_id: None,
+            exclude_from_visual_compression: module.exclude_from_visual_compression,
+        };
         if depth <= history_with_injections.len() { 
             history_with_injections.insert(history_with_injections.len() - depth, msg); 
         } else { 
@@ -507,7 +519,14 @@ pub async fn assemble_prompt(
             "at_depth_assistant" => "assistant", 
             _ => "system" 
         };
-        let msg = Message { role: role.to_string(), content: processed, name: None, images: None, db_id: None };
+        let msg = Message {
+            role: role.to_string(),
+            content: processed,
+            name: None,
+            images: None,
+            db_id: None,
+            exclude_from_visual_compression: false,
+        };
         if depth <= history_with_injections.len() { 
             history_with_injections.insert(history_with_injections.len() - depth, msg); 
         } else { 
@@ -529,12 +548,13 @@ pub async fn assemble_prompt(
         }
         
         let mut msgs = Vec::new();
+        let excl = module.exclude_from_visual_compression;
         match module.identifier.as_str() {
             "personaDescription" => {
                 persona_inserted = true;
                 let content = if module.content.trim().is_empty() { user_description } else { &module.content };
                 let processed = process_text(evaluator, content, &ctx_map).await;
-                if !processed.trim().is_empty() { msgs.push(Message { role: module.role.clone(), content: processed, name: None, images: None, db_id: None }); }
+                if !processed.trim().is_empty() { msgs.push(Message { role: module.role.clone(), content: processed, name: None, images: None, db_id: None, exclude_from_visual_compression: excl }); }
             },
             "worldInfo" | "worldInfoBefore" | "worldInfoAfter" => {
                 lore_inserted = true;
@@ -544,7 +564,7 @@ pub async fn assemble_prompt(
                     _ => if !lore_text_generic.is_empty() { &lore_text_generic } else { &module.content }
                 };
                 let processed = process_text(evaluator, content, &ctx_map).await;
-                if !processed.trim().is_empty() { msgs.push(Message { role: module.role.clone(), content: processed, name: None, images: None, db_id: None }); }
+                if !processed.trim().is_empty() { msgs.push(Message { role: module.role.clone(), content: processed, name: None, images: None, db_id: None, exclude_from_visual_compression: excl }); }
             },
             "charDescription" | "charPersonality" | "scenario" | "firstMessage" => {
                 char_inserted = true;
@@ -558,7 +578,7 @@ pub async fn assemble_prompt(
                     }
                 } else { &module.content };
                 let processed = process_text(evaluator, content_src, &ctx_map).await;
-                if !processed.trim().is_empty() { msgs.push(Message { role: module.role.clone(), content: processed, name: None, images: None, db_id: None }); }
+                if !processed.trim().is_empty() { msgs.push(Message { role: module.role.clone(), content: processed, name: None, images: None, db_id: None, exclude_from_visual_compression: excl }); }
             },
             "mesExamples" => {
                 char_inserted = true;
@@ -576,7 +596,7 @@ pub async fn assemble_prompt(
                         format!("\n{}\n", new_example_chat_prompt)
                     };
                     let formatted = processed.replace("<START>", &example_separator);
-                    msgs.push(Message { role: module.role.clone(), content: formatted.trim().to_string(), name: None, images: None, db_id: None });
+                    msgs.push(Message { role: module.role.clone(), content: formatted.trim().to_string(), name: None, images: None, db_id: None, exclude_from_visual_compression: excl });
                 }
             },
             "authorNote" | "authorsNote" => {
@@ -585,11 +605,11 @@ pub async fn assemble_prompt(
                 block.push_str(&module.content);
                 if !lore_text_after_an.is_empty() { block.push('\n'); block.push_str(&lore_text_after_an); }
                 let processed = process_text(evaluator, &block, &ctx_map).await;
-                if !processed.trim().is_empty() { msgs.push(Message { role: module.role.clone(), content: processed, name: None, images: None, db_id: None }); }
+                if !processed.trim().is_empty() { msgs.push(Message { role: module.role.clone(), content: processed, name: None, images: None, db_id: None, exclude_from_visual_compression: excl }); }
             },
             _ => {
                 let processed = process_text(evaluator, &module.content, &ctx_map).await;
-                if !processed.trim().is_empty() { msgs.push(Message { role: module.role.clone(), content: processed, name: None, images: None, db_id: None }); }
+                if !processed.trim().is_empty() { msgs.push(Message { role: module.role.clone(), content: processed, name: None, images: None, db_id: None, exclude_from_visual_compression: excl }); }
             }
         }
         if !msgs.is_empty() { parts.push((module.injection_order, msgs)); }
@@ -605,17 +625,17 @@ pub async fn assemble_prompt(
         if !char_data.personality.is_empty() { fallback.push_str(&char_data.personality); fallback.push('\n'); }
         if !char_data.scenario.is_empty() { fallback.push_str(&char_data.scenario); }
         if !fallback.is_empty() {
-            parts.push((0, vec![Message { role: "system".to_string(), content: fallback, name: None, images: None, db_id: None }]));
+            parts.push((0, vec![Message { role: "system".to_string(), content: fallback, name: None, images: None, db_id: None, exclude_from_visual_compression: false }]));
         }
     }
     
     if !persona_inserted && !persona_disabled && !user_description.is_empty() {
         let idx = if !char_inserted && !char_desc_disabled { 1 } else { 0 };
-        parts.push((idx, vec![Message { role: "system".to_string(), content: user_description.to_string(), name: None, images: None, db_id: None }]));
+        parts.push((idx, vec![Message { role: "system".to_string(), content: user_description.to_string(), name: None, images: None, db_id: None, exclude_from_visual_compression: false }]));
     }
 
     if !lore_inserted && !lore_text_generic.is_empty() {
-        parts.push((0, vec![Message { role: "system".to_string(), content: lore_text_generic, name: None, images: None, db_id: None }]));
+        parts.push((0, vec![Message { role: "system".to_string(), content: lore_text_generic, name: None, images: None, db_id: None, exclude_from_visual_compression: false }]));
     }
 
     // --- 6. TOKEN BUDGETING ---
@@ -683,13 +703,13 @@ mod tests {
     #[tokio::test]
     async fn test_history_trimming() {
         let history = vec![
-            Message { role: "user".to_string(), content: "Msg 1".to_string(), name: None, images: None, db_id: None },
-            Message { role: "char".to_string(), content: "Msg 2".to_string(), name: None, images: None, db_id: None },
-            Message { role: "user".to_string(), content: "Msg 3".to_string(), name: None, images: None, db_id: None },
+            Message { role: "user".to_string(), content: "Msg 1".to_string(), name: None, images: None, db_id: None, exclude_from_visual_compression: false },
+            Message { role: "char".to_string(), content: "Msg 2".to_string(), name: None, images: None, db_id: None, exclude_from_visual_compression: false },
+            Message { role: "user".to_string(), content: "Msg 3".to_string(), name: None, images: None, db_id: None, exclude_from_visual_compression: false },
         ];
         
         let modules = vec![
-            PromptModule { identifier: "chatHistory".to_string(), name: "h".to_string(), content: "".to_string(), role: "system".to_string(), enabled: true, injection_order: 0, injection_depth: 0, injection_position: 0, system_prompt: false, marker: None, forbid_overrides: false, injection_trigger: vec![] }
+            PromptModule { identifier: "chatHistory".to_string(), name: "h".to_string(), content: "".to_string(), role: "system".to_string(), enabled: true, injection_order: 0, injection_depth: 0, injection_position: 0, system_prompt: false, marker: None, forbid_overrides: false, injection_trigger: vec![], exclude_from_visual_compression: false }
         ];
         
         let char_data = CharacterData::default();
@@ -739,6 +759,7 @@ mod tests {
                 marker: None,
                 forbid_overrides: false,
                 injection_trigger: vec![],
+                exclude_from_visual_compression: false,
             },
             PromptModule {
                 identifier: "continue_nudge".to_string(),
@@ -753,12 +774,13 @@ mod tests {
                 marker: None,
                 forbid_overrides: false,
                 injection_trigger: vec![],
+                exclude_from_visual_compression: false,
             }
         ];
         
         let history = vec![
-            Message { role: "user".to_string(), content: "Hello".to_string(), name: None, images: None, db_id: None },
-            Message { role: "assistant".to_string(), content: "I am half-finished".to_string(), name: None, images: None, db_id: None },
+            Message { role: "user".to_string(), content: "Hello".to_string(), name: None, images: None, db_id: None, exclude_from_visual_compression: false },
+            Message { role: "assistant".to_string(), content: "I am half-finished".to_string(), name: None, images: None, db_id: None, exclude_from_visual_compression: false },
         ];
         
         let char_data = CharacterData::default();

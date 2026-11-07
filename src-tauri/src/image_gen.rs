@@ -671,6 +671,130 @@ pub async fn fetch_swarm_samplers(url: &str, auth_token: &str) -> Result<Vec<cra
     Ok(result)
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct SwarmParam {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(rename = "type")]
+    pub param_type: String,
+    #[serde(default)]
+    pub subtype: Option<String>,
+    #[serde(default)]
+    pub default: Option<serde_json::Value>,
+    #[serde(default)]
+    pub min: Option<f64>,
+    #[serde(default)]
+    pub max: Option<f64>,
+    #[serde(default)]
+    pub step: Option<f64>,
+    #[serde(default)]
+    pub values: Option<Vec<String>>,
+    #[serde(default)]
+    pub visible: Option<bool>,
+    #[serde(default)]
+    pub advanced: Option<bool>,
+    #[serde(default)]
+    pub toggleable: Option<bool>,
+    #[serde(default)]
+    pub group: Option<String>,
+    #[serde(default)]
+    pub priority: Option<f64>,
+    #[serde(default)]
+    pub feature_flag: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct SwarmParamGroup {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub advanced: Option<bool>,
+    #[serde(default)]
+    pub open: Option<bool>,
+    #[serde(default)]
+    pub priority: Option<f64>,
+    #[serde(default)]
+    pub parent: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct SwarmSchema {
+    pub list: Vec<SwarmParam>,
+    pub groups: Vec<SwarmParamGroup>,
+    #[serde(default)]
+    pub models: serde_json::Value,
+    #[serde(default)]
+    pub timestamp: u64,
+}
+
+pub fn get_swarm_schema_cache_path(app_handle: &AppHandle, url: &str) -> std::path::PathBuf {
+    let app_dir = app_handle.path().app_local_data_dir().unwrap_or_default();
+    let cache_dir = app_dir.join("cache");
+    let _ = std::fs::create_dir_all(&cache_dir);
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    url.hash(&mut hasher);
+    let hash = hasher.finish();
+    cache_dir.join(format!("swarm_schema_{:x}.json", hash))
+}
+
+pub async fn fetch_swarm_schema(app_handle: &AppHandle, url: &str, auth_token: &str) -> Result<SwarmSchema, String> {
+    let client = Client::builder()
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let base_url = sanitize_swarm_url(url);
+    let session_id = get_swarm_session(&client, &base_url, auth_token).await?;
+
+    let endpoint = format!("{}/API/ListT2IParams", base_url);
+    let mut req = client.post(&endpoint).json(&serde_json::json!({
+        "session_id": session_id
+    }));
+    if !auth_token.is_empty() {
+        req = req.header("Cookie", format!("swarm_token={}", auth_token));
+    }
+    let res = req.send().await.map_err(|e| format!("ListT2IParams request failed: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("ListT2IParams HTTP error: {}", res.status()));
+    }
+    let mut val: serde_json::Value = res.json().await.map_err(|e| format!("ListT2IParams parse error: {}", e))?;
+
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+
+    if let Some(obj) = val.as_object_mut() {
+        obj.insert("timestamp".to_string(), serde_json::json!(now));
+    }
+
+    let schema: SwarmSchema = serde_json::from_value(val).map_err(|e| format!("Failed to parse SwarmSchema: {}", e))?;
+
+    // Cache to disk
+    let cache_path = get_swarm_schema_cache_path(app_handle, url);
+    if let Ok(json_str) = serde_json::to_string(&schema) {
+        let _ = std::fs::write(&cache_path, json_str);
+    }
+
+    Ok(schema)
+}
+
+pub fn get_cached_swarm_schema(app_handle: &AppHandle, url: &str) -> Result<Option<SwarmSchema>, String> {
+    let cache_path = get_swarm_schema_cache_path(app_handle, url);
+    if cache_path.exists() {
+        if let Ok(content) = std::fs::read_to_string(&cache_path) {
+            if let Ok(schema) = serde_json::from_str::<SwarmSchema>(&content) {
+                return Ok(Some(schema));
+            }
+        }
+    }
+    Ok(None)
+}
+
 async fn generate_image_swarm_ws(
     app_handle: &AppHandle,
     client: &Client,
@@ -820,6 +944,7 @@ pub async fn generate_image_swarm(
     refiner_control_percent: f32,
     refiner_upscale_size: f32,
     refiner_steps: i32,
+    custom_params: Option<serde_json::Value>,
 ) -> Result<String, String> {
     let base_url = sanitize_swarm_url(&api_url);
     let client = Client::builder()
@@ -893,6 +1018,35 @@ pub async fn generate_image_swarm(
             }
             if refiner_steps > 0 {
                 payload["refinersteps"] = serde_json::json!(refiner_steps);
+            }
+        }
+
+        if let Some(serde_json::Value::Object(map)) = &custom_params {
+            if let Some(obj) = payload.as_object_mut() {
+                const PROTECTED_KEYS: &[&str] = &[
+                    "session_id",
+                    "images",
+                    "donotsave",
+                    "prompt",
+                    "negativeprompt",
+                    "width",
+                    "height",
+                    "steps",
+                    "cfgscale",
+                    "seed",
+                    "model",
+                    "sampler",
+                    "refinermodel",
+                    "refinerupscalemethod",
+                    "refinerupscalesize",
+                    "refinercontrolpercent",
+                    "refinersteps",
+                ];
+                for (k, v) in map {
+                    if !PROTECTED_KEYS.contains(&k.to_lowercase().as_str()) {
+                        obj.insert(k.clone(), v.clone());
+                    }
+                }
             }
         }
 

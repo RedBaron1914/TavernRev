@@ -80,6 +80,7 @@ export type PromptModule = {
   system_prompt?: boolean;
   marker?: boolean;
   forbid_overrides?: boolean;
+  exclude_from_visual_compression?: boolean;
   injection_trigger?: string[];
   originalIndex?: number;
 };
@@ -456,6 +457,14 @@ const PromptModuleItem = React.memo(({
             <span className="text-[9px] uppercase tracking-wider bg-gray-800 px-1 py-0.5 rounded text-gray-500 border border-white/5 truncate max-w-[60px] sm:max-w-[80px] shrink-0">
               {module.role}
             </span>
+            {module.exclude_from_visual_compression && (
+              <span
+                className="text-[9px] uppercase tracking-wider bg-amber-500/10 text-amber-400 border border-amber-500/20 px-1 py-0.5 rounded font-mono shrink-0 font-bold"
+                title={t('rawTextBadgeTooltip', 'Excluded from visual context compression')}
+              >
+                {t('rawTextBadge', 'RAW')}
+              </span>
+            )}
           </div>
         </div>
         <div
@@ -496,7 +505,11 @@ const PromptModuleItem = React.memo(({
 
 const ModuleEditor = ({ module, onSave, onCancel }: any) => {
   const { t } = useTranslation()
-  const [formData, setFormData] = useState({ ...module, enabled: module.enabled ?? true });
+  const [formData, setFormData] = useState({
+    ...module,
+    enabled: module.enabled ?? true,
+    exclude_from_visual_compression: module.exclude_from_visual_compression ?? false,
+  });
   const handleChange = (field: string, value: any) =>
     setFormData((prev: any) => ({ ...prev, [field]: value }));
 
@@ -520,7 +533,16 @@ const ModuleEditor = ({ module, onSave, onCancel }: any) => {
           {module.identifier ? t('editModule', 'Edit Module') : t('createNewModule', 'Create New Module')}
         </h2>
         <main className="p-6 space-y-5 overflow-y-auto custom-scrollbar bg-gray-950/50">
-          <Toggle label={t('moduleEnabled', 'Module Enabled')} field="enabled" value={formData.enabled} onChange={(_: any, v: any) => handleChange("enabled", v)} />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Toggle label={t('moduleEnabled', 'Module Enabled')} field="enabled" value={formData.enabled} onChange={(_: any, v: any) => handleChange("enabled", v)} />
+            <Toggle
+              label={t('excludeFromVisualCompression', 'Exclude from Visual Compression')}
+              field="exclude_from_visual_compression"
+              value={formData.exclude_from_visual_compression ?? false}
+              onChange={(_: any, v: any) => handleChange("exclude_from_visual_compression", v)}
+              helpText={t('excludeFromVisualCompressionHelp', 'Always keep as raw text prompt. Bypasses image rendering.')}
+            />
+          </div>
           <InputField
             label={t('moduleName', 'Module Name')}
             value={formData.name}

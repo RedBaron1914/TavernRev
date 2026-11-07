@@ -1115,7 +1115,7 @@ pub async fn debug_lore_generation() -> Result<Vec<prompt_engine::Message>, Stri
     };
     
     let history = vec![
-        prompt_engine::Message { role: "user".to_string(), content: "Trigger mood check: {{getvar::mood}}".to_string(), name: None, images: None, db_id: None }
+        prompt_engine::Message { role: "user".to_string(), content: "Trigger mood check: {{getvar::mood}}".to_string(), name: None, images: None, db_id: None, exclude_from_visual_compression: false }
     ];
     
     let lore = vec![
@@ -1127,10 +1127,10 @@ pub async fn debug_lore_generation() -> Result<Vec<prompt_engine::Message>, Stri
     ];
     
     let modules = vec![
-        PromptModule { identifier: "worldInfoBefore".to_string(), name: "wi_b".to_string(), content: "".to_string(), role: "system".to_string(), enabled: true, injection_order: 0, injection_depth: 0, injection_position: 0, system_prompt: true, marker: Some(true), forbid_overrides: false, injection_trigger: vec![] },
-        PromptModule { identifier: "charDescription".to_string(), name: "desc".to_string(), content: "".to_string(), role: "system".to_string(), enabled: true, injection_order: 1, injection_depth: 0, injection_position: 0, system_prompt: true, marker: Some(true), forbid_overrides: false, injection_trigger: vec![] },
-        PromptModule { identifier: "worldInfoAfter".to_string(), name: "wi_a".to_string(), content: "".to_string(), role: "system".to_string(), enabled: true, injection_order: 2, injection_depth: 0, injection_position: 0, system_prompt: true, marker: Some(true), forbid_overrides: false, injection_trigger: vec![] },
-        PromptModule { identifier: "chatHistory".to_string(), name: "hist".to_string(), content: "".to_string(), role: "system".to_string(), enabled: true, injection_order: 10, injection_depth: 0, injection_position: 0, system_prompt: false, marker: Some(true), forbid_overrides: false, injection_trigger: vec![] }
+        PromptModule { identifier: "worldInfoBefore".to_string(), name: "wi_b".to_string(), content: "".to_string(), role: "system".to_string(), enabled: true, injection_order: 0, injection_depth: 0, injection_position: 0, system_prompt: true, marker: Some(true), forbid_overrides: false, injection_trigger: vec![], exclude_from_visual_compression: false },
+        PromptModule { identifier: "charDescription".to_string(), name: "desc".to_string(), content: "".to_string(), role: "system".to_string(), enabled: true, injection_order: 1, injection_depth: 0, injection_position: 0, system_prompt: true, marker: Some(true), forbid_overrides: false, injection_trigger: vec![], exclude_from_visual_compression: false },
+        PromptModule { identifier: "worldInfoAfter".to_string(), name: "wi_a".to_string(), content: "".to_string(), role: "system".to_string(), enabled: true, injection_order: 2, injection_depth: 0, injection_position: 0, system_prompt: true, marker: Some(true), forbid_overrides: false, injection_trigger: vec![], exclude_from_visual_compression: false },
+        PromptModule { identifier: "chatHistory".to_string(), name: "hist".to_string(), content: "".to_string(), role: "system".to_string(), enabled: true, injection_order: 10, injection_depth: 0, injection_position: 0, system_prompt: false, marker: Some(true), forbid_overrides: false, injection_trigger: vec![], exclude_from_visual_compression: false }
     ];
 
     let wi_settings = WISettings { depth: 5, recursive: true, case_sensitive: false, match_whole_words: true, max_recursion: 5, token_budget: 0, include_names: true, insertion_strategy: String::new() };
@@ -1199,6 +1199,7 @@ pub async fn process_macros_command(text: String, character: Character, user_nam
         system_prompt: false,
         marker: None,
         forbid_overrides: false,
+        exclude_from_visual_compression: false,
         injection_trigger: vec![]
     };
 
@@ -1243,6 +1244,7 @@ pub async fn process_macros_debug(text: String, character_id: i64, db_state: tau
         system_prompt: false,
         marker: None,
         forbid_overrides: false,
+        exclude_from_visual_compression: false,
         injection_trigger: vec![],
     };
     
@@ -2723,6 +2725,16 @@ pub fn get_startup_error(state: tauri::State<StartupError>) -> Option<String> {
 
 #[tauri::command]
 pub fn get_last_prompt(state: tauri::State<LastPrompt>) -> String {
+    let lock = state.0.lock().unwrap();
+    if !lock.actual_prompt.is_empty() {
+        lock.actual_prompt.clone()
+    } else {
+        lock.prepared_prompt.clone()
+    }
+}
+
+#[tauri::command]
+pub fn get_prompt_debug_info(state: tauri::State<LastPrompt>) -> crate::api_client::PromptDebugInfo {
     state.0.lock().unwrap().clone()
 }
 
@@ -2864,6 +2876,7 @@ pub async fn generate_image_stateless(
             preset.sd_swarm_refiner_control_percent,
             preset.sd_swarm_refiner_upscale_size,
             preset.sd_swarm_refiner_steps,
+            preset.sd_swarm_custom_params,
         ).await
     } else {
         crate::image_gen::generate_image_horde(
@@ -3054,6 +3067,16 @@ pub async fn get_swarm_samplers(url: String, auth: String) -> Result<Vec<A1111Mo
 #[tauri::command]
 pub async fn get_swarm_loras(url: String, auth: String) -> Result<Vec<crate::image_gen::LoraInfo>, String> {
     crate::image_gen::fetch_swarm_loras(&url, &auth).await
+}
+
+#[tauri::command]
+pub async fn get_swarm_schema(url: String, auth: String, app_handle: tauri::AppHandle) -> Result<crate::image_gen::SwarmSchema, String> {
+    crate::image_gen::fetch_swarm_schema(&app_handle, &url, &auth).await
+}
+
+#[tauri::command]
+pub fn get_cached_swarm_schema(url: String, app_handle: tauri::AppHandle) -> Result<Option<crate::image_gen::SwarmSchema>, String> {
+    crate::image_gen::get_cached_swarm_schema(&app_handle, &url)
 }
 
 #[tauri::command]

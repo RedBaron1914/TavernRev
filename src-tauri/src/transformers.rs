@@ -10,7 +10,7 @@ pub fn merge_consecutive_roles(mut messages: Vec<Message>) -> Vec<Message> {
     let mut current = messages.remove(0);
 
     for msg in messages {
-        if msg.role == current.role && msg.name == current.name {
+        if msg.role == current.role && msg.name == current.name && msg.exclude_from_visual_compression == current.exclude_from_visual_compression {
             current.content.push_str("\n\n");
             current.content.push_str(&msg.content);
 
@@ -54,6 +54,7 @@ pub fn enforce_alternating_roles(messages: Vec<Message>) -> Vec<Message> {
                     name: None,
                     images: None,
                     db_id: None,
+                    exclude_from_visual_compression: false,
                 },
             );
         }
@@ -75,6 +76,7 @@ mod tests {
                 name: None,
                 images: None,
                 db_id: None,
+                exclude_from_visual_compression: false,
             },
             Message {
                 role: "system".to_string(),
@@ -82,6 +84,7 @@ mod tests {
                 name: None,
                 images: None,
                 db_id: None,
+                exclude_from_visual_compression: false,
             },
             Message {
                 role: "user".to_string(),
@@ -89,6 +92,7 @@ mod tests {
                 name: None,
                 images: None,
                 db_id: None,
+                exclude_from_visual_compression: false,
             },
             Message {
                 role: "user".to_string(),
@@ -96,12 +100,39 @@ mod tests {
                 name: None,
                 images: None,
                 db_id: None,
+                exclude_from_visual_compression: false,
             },
         ];
         let merged = merge_consecutive_roles(msgs);
         assert_eq!(merged.len(), 2);
         assert_eq!(merged[0].content, "Sys1\n\nSys2");
         assert_eq!(merged[1].content, "Usr1\n\nUsr2");
+    }
+
+    #[test]
+    fn test_merge_consecutive_roles_respects_compression_exclusion() {
+        let msgs = vec![
+            Message {
+                role: "system".to_string(),
+                content: "Compressable System".to_string(),
+                name: None,
+                images: None,
+                db_id: None,
+                exclude_from_visual_compression: false,
+            },
+            Message {
+                role: "system".to_string(),
+                content: "Raw Excluded System".to_string(),
+                name: None,
+                images: None,
+                db_id: None,
+                exclude_from_visual_compression: true,
+            },
+        ];
+        let merged = merge_consecutive_roles(msgs);
+        assert_eq!(merged.len(), 2, "Messages with different exclude_from_visual_compression must not be merged");
+        assert_eq!(merged[0].content, "Compressable System");
+        assert_eq!(merged[1].content, "Raw Excluded System");
     }
 
     #[test]
@@ -113,6 +144,7 @@ mod tests {
                 name: None,
                 images: None,
                 db_id: None,
+                exclude_from_visual_compression: false,
             },
             Message {
                 role: "assistant".to_string(),
@@ -120,6 +152,7 @@ mod tests {
                 name: None,
                 images: None,
                 db_id: None,
+                exclude_from_visual_compression: false,
             }, // Out of order!
             Message {
                 role: "system".to_string(),
@@ -127,6 +160,7 @@ mod tests {
                 name: None,
                 images: None,
                 db_id: None,
+                exclude_from_visual_compression: false,
             },
             Message {
                 role: "user".to_string(),
@@ -134,6 +168,7 @@ mod tests {
                 name: None,
                 images: None,
                 db_id: None,
+                exclude_from_visual_compression: false,
             },
         ];
         let strict = enforce_alternating_roles(msgs);

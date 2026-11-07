@@ -87,6 +87,11 @@ pub fn apply_visual_compression(
 
     // 1. Process System / Lore / Persona / Memory Prompts
     for sys in system_msgs {
+        if sys.exclude_from_visual_compression {
+            transformed.push(sys);
+            continue;
+        }
+
         let text_content = match &sys.content {
             Some(OpenAIContent::Text(t)) => t.clone(),
             _ => String::new(),
@@ -124,6 +129,7 @@ pub fn apply_visual_compression(
                         content: Some(OpenAIContent::Array(parts)),
                         tool_calls: None,
                         tool_call_id: None,
+                        exclude_from_visual_compression: false,
                     });
 
                     // Determine the role of the next message that will follow this system block:
@@ -146,6 +152,7 @@ pub fn apply_visual_compression(
                             content: Some(OpenAIContent::Text("[System documentation and character context loaded into memory.]".to_string())),
                             tool_calls: None,
                             tool_call_id: None,
+                            exclude_from_visual_compression: false,
                         });
                     }
                 }
@@ -219,6 +226,7 @@ pub fn apply_visual_compression(
                         content: Some(OpenAIContent::Array(parts)),
                         tool_calls: None,
                         tool_call_id: None,
+                        exclude_from_visual_compression: false,
                     });
 
                     // Check what the first recent turn role is
@@ -233,6 +241,7 @@ pub fn apply_visual_compression(
                             content: Some(OpenAIContent::Text("[Earlier conversation context received.]".to_string())),
                             tool_calls: None,
                             tool_call_id: None,
+                            exclude_from_visual_compression: false,
                         });
                     }
 
@@ -259,7 +268,67 @@ pub fn apply_visual_compression(
         }
     }
 
-    (transformed, total_compressed_chars, total_images)
+    let sanitized = sanitize_transformed_roles(transformed);
+    (sanitized, total_compressed_chars, total_images)
+}
+
+/// Sanitizes transformed messages to guarantee strictly alternating roles and compliant role placement.
+/// - Any 'system' message appearing after a 'user' or 'assistant' turn is converted to a 'user' turn
+///   wrapped in standard Google/Anthropic style `<SYSTEM_MESSAGE>` tags so strict LLM APIs do not reject it.
+/// - Any consecutive identical roles ('user' followed by 'user' or 'assistant' followed by 'assistant')
+///   have synthetic bridge turns inserted (assistant acknowledgment or user nudge '.') to maintain valid dialogue alternation.
+pub fn sanitize_transformed_roles(mut messages: Vec<OpenAIMessage>) -> Vec<OpenAIMessage> {
+    if messages.is_empty() {
+        return messages;
+    }
+
+    // 1. Convert mid-dialogue system messages into user messages with <SYSTEM_MESSAGE> wrapper
+    let mut seen_dialogue = false;
+    for msg in messages.iter_mut() {
+        if msg.role == "user" || msg.role == "assistant" {
+            seen_dialogue = true;
+        } else if msg.role == "system" && seen_dialogue {
+            msg.role = "user".to_string();
+            let new_content = match &msg.content {
+                Some(OpenAIContent::Text(t)) => {
+                    format!("<SYSTEM_MESSAGE>\n[Notice] This message was not sent by the user. It is provided by the system as important information to pay attention to:\n{}\n</SYSTEM_MESSAGE>", t.trim())
+                }
+                Some(OpenAIContent::Array(parts)) => {
+                    let combined = parts.iter().filter_map(|p| p.text.as_ref()).cloned().collect::<Vec<_>>().join("\n");
+                    format!("<SYSTEM_MESSAGE>\n[Notice] This message was not sent by the user. It is provided by the system as important information to pay attention to:\n{}\n</SYSTEM_MESSAGE>", combined.trim())
+                }
+                None => "<SYSTEM_MESSAGE>\n[Notice] Automated system instruction.\n</SYSTEM_MESSAGE>".to_string(),
+            };
+            msg.content = Some(OpenAIContent::Text(new_content));
+        }
+    }
+
+    // 2. Ensure alternation between user and assistant
+    let mut result: Vec<OpenAIMessage> = Vec::with_capacity(messages.len() * 2);
+    for msg in messages {
+        if let Some(prev) = result.last() {
+            if prev.role == "user" && msg.role == "user" {
+                result.push(OpenAIMessage {
+                    role: "assistant".to_string(),
+                    content: Some(OpenAIContent::Text("[Context received.]".to_string())),
+                    tool_calls: None,
+                    tool_call_id: None,
+                    exclude_from_visual_compression: false,
+                });
+            } else if prev.role == "assistant" && msg.role == "assistant" {
+                result.push(OpenAIMessage {
+                    role: "user".to_string(),
+                    content: Some(OpenAIContent::Text(".".to_string())),
+                    tool_calls: None,
+                    tool_call_id: None,
+                    exclude_from_visual_compression: false,
+                });
+            }
+        }
+        result.push(msg);
+    }
+
+    result
 }
 
 #[cfg(test)]
@@ -303,30 +372,35 @@ mod tests {
                 content: Some(OpenAIContent::Text("Very long detailed character card and system background description here.".to_string())),
                 tool_calls: None,
                 tool_call_id: None,
+                exclude_from_visual_compression: false,
             },
             OpenAIMessage {
                 role: "user".to_string(),
                 content: Some(OpenAIContent::Text("Message 1: tell me about the ancient castle in the mountains.".to_string())),
                 tool_calls: None,
                 tool_call_id: None,
+                exclude_from_visual_compression: false,
             },
             OpenAIMessage {
                 role: "assistant".to_string(),
                 content: Some(OpenAIContent::Text("Message 2: The castle was built five centuries ago by elven architects.".to_string())),
                 tool_calls: None,
                 tool_call_id: None,
+                exclude_from_visual_compression: false,
             },
             OpenAIMessage {
                 role: "user".to_string(),
                 content: Some(OpenAIContent::Text("Message 3: What happened next?".to_string())),
                 tool_calls: None,
                 tool_call_id: None,
+                exclude_from_visual_compression: false,
             },
             OpenAIMessage {
                 role: "assistant".to_string(),
                 content: Some(OpenAIContent::Text("Message 4: An army approached the gates.".to_string())),
                 tool_calls: None,
                 tool_call_id: None,
+                exclude_from_visual_compression: false,
             },
         ];
 
@@ -365,30 +439,35 @@ mod tests {
                 content: Some(OpenAIContent::Text("System character prompt goes here in detail.".to_string())),
                 tool_calls: None,
                 tool_call_id: None,
+                exclude_from_visual_compression: false,
             },
             OpenAIMessage {
                 role: "user".to_string(),
                 content: Some(OpenAIContent::Text("First user message in history.".to_string())),
                 tool_calls: None,
                 tool_call_id: None,
+                exclude_from_visual_compression: false,
             },
             OpenAIMessage {
                 role: "assistant".to_string(),
                 content: Some(OpenAIContent::Text("First assistant message in history.".to_string())),
                 tool_calls: None,
                 tool_call_id: None,
+                exclude_from_visual_compression: false,
             },
             OpenAIMessage {
                 role: "user".to_string(),
                 content: Some(OpenAIContent::Text("Second user message in history.".to_string())),
                 tool_calls: None,
                 tool_call_id: None,
+                exclude_from_visual_compression: false,
             },
             OpenAIMessage {
                 role: "assistant".to_string(),
                 content: Some(OpenAIContent::Text("Live tail message from assistant.".to_string())),
                 tool_calls: None,
                 tool_call_id: None,
+                exclude_from_visual_compression: false,
             },
         ];
 
@@ -408,5 +487,89 @@ mod tests {
         let wrapped = render::wrap_text(text, 50);
         assert!(wrapped[0].starts_with("    - item_one: 123"));
         assert!(wrapped[1].starts_with("        nested: true"));
+    }
+
+    #[test]
+    fn test_mid_dialogue_system_converted_to_user() {
+        let msgs = vec![
+            OpenAIMessage {
+                role: "user".to_string(),
+                content: Some(OpenAIContent::Text("User query".to_string())),
+                tool_calls: None,
+                tool_call_id: None,
+                exclude_from_visual_compression: false,
+            },
+            OpenAIMessage {
+                role: "assistant".to_string(),
+                content: Some(OpenAIContent::Text("Assistant response".to_string())),
+                tool_calls: None,
+                tool_call_id: None,
+                exclude_from_visual_compression: false,
+            },
+            OpenAIMessage {
+                role: "system".to_string(),
+                content: Some(OpenAIContent::Text("Dynamic system instruction".to_string())),
+                tool_calls: None,
+                tool_call_id: None,
+                exclude_from_visual_compression: false,
+            },
+        ];
+
+        let sanitized = sanitize_transformed_roles(msgs);
+        assert_eq!(sanitized[0].role, "user");
+        assert_eq!(sanitized[1].role, "assistant");
+        assert_eq!(sanitized[2].role, "user");
+        if let Some(OpenAIContent::Text(t)) = &sanitized[2].content {
+            assert!(t.contains("<SYSTEM_MESSAGE>"));
+            assert!(t.contains("Dynamic system instruction"));
+        } else {
+            panic!("Expected <SYSTEM_MESSAGE> wrapped text!");
+        }
+    }
+
+    #[test]
+    fn test_prompt_module_excluded_from_visual_compression() {
+        let mut settings = VisualCompressionSettings::default();
+        settings.enabled = true;
+        settings.min_chars_threshold = 10;
+        settings.compress_system = true;
+
+        let messages = vec![
+            OpenAIMessage {
+                role: "system".to_string(),
+                content: Some(OpenAIContent::Text("This is compressable long system prompt that will be rendered into image.".to_string())),
+                tool_calls: None,
+                tool_call_id: None,
+                exclude_from_visual_compression: false,
+            },
+            OpenAIMessage {
+                role: "system".to_string(),
+                content: Some(OpenAIContent::Text("CRITICAL FORMAT RULE: Raw text output required.".to_string())),
+                tool_calls: None,
+                tool_call_id: None,
+                exclude_from_visual_compression: true,
+            },
+            OpenAIMessage {
+                role: "user".to_string(),
+                content: Some(OpenAIContent::Text("Hello world".to_string())),
+                tool_calls: None,
+                tool_call_id: None,
+                exclude_from_visual_compression: false,
+            },
+        ];
+
+        let (transformed, chars, imgs) = apply_visual_compression(messages, &settings, "claude-3-7-sonnet");
+        assert!(imgs > 0, "Expected at least 1 image generated for compressable system");
+        assert!(chars > 0);
+
+        // Find the excluded rule in transformed messages: it MUST still exist in raw text!
+        let has_raw_rule = transformed.iter().any(|m| {
+            if let Some(OpenAIContent::Text(t)) = &m.content {
+                t.contains("CRITICAL FORMAT RULE")
+            } else {
+                false
+            }
+        });
+        assert!(has_raw_rule, "Excluded prompt module must remain as raw text and not be replaced by image!");
     }
 }

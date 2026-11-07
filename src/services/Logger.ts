@@ -62,21 +62,30 @@ class LoggerService {
     } else if (message.includes('APP:') || message.includes('CMD:')) {
         category = 'system';
     }
+
+    // Limit individual message size to prevent large prompts from exhausting WebView RAM
+    const MAX_MSG_CHARS = 4000;
+    const safeMessage = message.length > MAX_MSG_CHARS
+      ? message.slice(0, MAX_MSG_CHARS) + `\n... [Truncated ${message.length - MAX_MSG_CHARS} characters for performance]`
+      : message;
     
     const entry: LogEntry = {
       timestamp: new Date().toLocaleTimeString(),
       level,
       category,
-      message
+      message: safeMessage
     };
     
+    const isMobile = typeof navigator !== "undefined" && /Android|iPhone|iPad/i.test(navigator.userAgent);
+    const maxHistory = isMobile ? 300 : 1000;
+
     this.logs.push(entry);
-    if (this.logs.length > 2000) this.logs.shift(); // Limit history
+    if (this.logs.length > maxHistory) this.logs.shift(); // Limit history
     
     this.notify();
 
-    const isConsole = new URLSearchParams(window.location.search).get("view") === "console";
-    if (!isConsole) {
+    const isConsole = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("view") === "console";
+    if (!isConsole && !isMobile) {
         import("@tauri-apps/api/event").then(({ emit }) => {
             emit("frontend-log", entry).catch(() => {});
         });
@@ -84,8 +93,10 @@ class LoggerService {
   }
 
   public pushEntry(entry: LogEntry) {
+      const isMobile = typeof navigator !== "undefined" && /Android|iPhone|iPad/i.test(navigator.userAgent);
+      const maxHistory = isMobile ? 300 : 1000;
       this.logs.push(entry);
-      if (this.logs.length > 2000) this.logs.shift();
+      if (this.logs.length > maxHistory) this.logs.shift();
       this.notify();
   }
 

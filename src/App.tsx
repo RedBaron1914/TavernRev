@@ -1042,6 +1042,7 @@ const refreshCharacters = async () => {
             }
             if (res.startsWith("generate:")) {
                 const nextContent = res.substring(9);
+                setIsGenerating(false);
                 handleSendMessage(nextContent);
                 return;
             }
@@ -1946,19 +1947,12 @@ const refreshCharacters = async () => {
       setImageGenStatus(null);
       if (activeChatIdRef.current) fetchMessages(activeChatIdRef.current);
 
-      try {
-          const prompt = await invoke<string>("get_last_prompt");
-          if (prompt) logger.addLog('info', [prompt]);
-
-          if (localStorage.getItem("rag_enabled") === "true" && activeChatIdRef.current) {
-              const ragChunkSize = parseInt(localStorage.getItem("rag_chunk_size") || "4");
-              const ragOverlap = parseInt(localStorage.getItem("rag_overlap") || "1");
-              invoke("build_chat_index", { chatId: activeChatIdRef.current, chunkSize: ragChunkSize, overlap: ragOverlap, config: getRagConfig() })
-                 .then(count => console.log(`RAG Indexed ${count} chunks in background.`))
-                 .catch(e => console.error("RAG background indexing failed", e));
-          }
-      } catch (e) {
-          console.error("Failed to fetch last prompt for logger", e);
+      if (localStorage.getItem("rag_enabled") === "true" && activeChatIdRef.current) {
+          const ragChunkSize = parseInt(localStorage.getItem("rag_chunk_size") || "4");
+          const ragOverlap = parseInt(localStorage.getItem("rag_overlap") || "1");
+          invoke("build_chat_index", { chatId: activeChatIdRef.current, chunkSize: ragChunkSize, overlap: ragOverlap, config: getRagConfig() })
+             .then(count => console.log(`RAG Indexed ${count} chunks in background.`))
+             .catch(e => console.error("RAG background indexing failed", e));
       }
     });
 

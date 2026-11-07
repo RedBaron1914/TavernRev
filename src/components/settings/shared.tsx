@@ -16,6 +16,7 @@ export type PromptModule = {
   system_prompt?: boolean;
   marker?: boolean;
   forbid_overrides?: boolean;
+  exclude_from_visual_compression?: boolean;
   injection_trigger?: string[];
   originalIndex?: number;
 };
@@ -88,6 +89,7 @@ export type Preset = {
   sd_swarm_refiner_control_percent: number;
   sd_swarm_refiner_upscale_size: number;
   sd_swarm_refiner_steps: number;
+  sd_swarm_custom_params?: Record<string, any>;
   sd_use_tool: boolean;
   sd_edit_prompts: boolean;
   sd_provider: string;
@@ -173,6 +175,7 @@ export interface ImageGenPreset {
   sd_swarm_refiner_control_percent: number;
   sd_swarm_refiner_upscale_size: number;
   sd_swarm_refiner_steps: number;
+  sd_swarm_custom_params?: Record<string, any>;
   // Horde
   sd_horde_api_key: string;
   // Tools

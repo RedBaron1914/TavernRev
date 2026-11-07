@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { Preset, ImageGenPreset, DEFAULT_SD_TOOL_DESCRIPTION, SD_PROVIDERS, SD_SAMPLERS, SelectField, InputField, Slider, Toggle } from "./shared";
+import { SwarmDynamicParamsSection } from "./SwarmDynamicParamsSection";
 import { useTranslation } from 'react-i18next';
 import { RefreshCw, Image, Save, Plus, Trash2, Sparkles, Sliders } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
@@ -67,6 +68,7 @@ export const ImageGenerationTab: React.FC<ImageGenerationTabProps> = ({
         "sd_auto_hires_steps", "sd_auto_clip_skip", "sd_auto_denoising", "sd_auto_upscale_by",
         "sd_swarm_url", "sd_swarm_auth_token", "sd_swarm_refiner_model", "sd_swarm_refiner_method",
         "sd_swarm_refiner_control_percent", "sd_swarm_refiner_upscale_size", "sd_swarm_refiner_steps",
+        "sd_swarm_custom_params",
         "sd_horde_api_key", "sd_use_tool", "sd_edit_prompts"
       ];
 
@@ -124,6 +126,7 @@ export const ImageGenerationTab: React.FC<ImageGenerationTabProps> = ({
           sd_swarm_refiner_control_percent: formData.sd_swarm_refiner_control_percent,
           sd_swarm_refiner_upscale_size: formData.sd_swarm_refiner_upscale_size,
           sd_swarm_refiner_steps: formData.sd_swarm_refiner_steps,
+          sd_swarm_custom_params: formData.sd_swarm_custom_params || {},
           sd_horde_api_key: formData.sd_horde_api_key,
           sd_use_tool: formData.sd_use_tool,
           sd_edit_prompts: formData.sd_edit_prompts,
@@ -175,6 +178,7 @@ export const ImageGenerationTab: React.FC<ImageGenerationTabProps> = ({
       sd_swarm_refiner_control_percent: formData.sd_swarm_refiner_control_percent,
       sd_swarm_refiner_upscale_size: formData.sd_swarm_refiner_upscale_size,
       sd_swarm_refiner_steps: formData.sd_swarm_refiner_steps,
+      sd_swarm_custom_params: formData.sd_swarm_custom_params || {},
       sd_horde_api_key: formData.sd_horde_api_key,
       sd_use_tool: formData.sd_use_tool,
       sd_edit_prompts: formData.sd_edit_prompts,
@@ -888,6 +892,18 @@ export const ImageGenerationTab: React.FC<ImageGenerationTabProps> = ({
                   helpText={t('refinerControlHelp', 'Fraction of steps to let the refiner run (e.g. 0.2 = refiner runs 20% of steps)')}
                 />
               </div>
+            </div>
+          )}
+
+          {formData.sd_provider === "swarm" && (
+            <div className="border-t border-white/5 pt-4">
+              <SwarmDynamicParamsSection
+                url={formData.sd_swarm_url}
+                authToken={formData.sd_swarm_auth_token}
+                customParams={formData.sd_swarm_custom_params || {}}
+                onChange={(newParams) => handleFieldChange("sd_swarm_custom_params", newParams)}
+                addToast={addToast}
+              />
             </div>
           )}
         </div>
