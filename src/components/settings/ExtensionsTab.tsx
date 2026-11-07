@@ -3,31 +3,28 @@ import { Puzzle, Upload, Trash2, RefreshCw } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import { useTranslation } from 'react-i18next'
 
+interface ExtensionFile {
+  name: string;
+  size: number;
+}
+
 interface ExtensionsTabProps {
   addToast: (msg: string, type?: "success" | "error" | "info") => void;
 }
 
 export function ExtensionsTab({ addToast }: ExtensionsTabProps) {
   const { t } = useTranslation()
-  const [scripts, setScripts] = useState<{name: string, size: number}[]>([]);
+  const [scripts, setScripts] = useState<ExtensionFile[]>([]);
   const [isLoading, setIsLoading] = useState(false);
 
   const loadScripts = async () => {
       setIsLoading(true);
       try {
-          // We will fetch just the names. 
-          // get_extension_scripts currently returns file contents, but we can just use it and map to length for now
-          const contents = await invoke<string[]>("get_extension_scripts");
-          // For a real app, we should add a get_extension_files command that returns names. 
-          // Since get_extension_scripts just returns strings without names, we have a minor issue.
-          // Let's assume we can fetch names later. For now, this is a placeholder UI.
-          
-          // Workaround: We'll just display that we have N scripts loaded in memory.
-          // To properly manage them, we need backend support to list filenames.
-          
-          setScripts(contents.map((c, i) => ({ name: `Plugin_${i}.js`, size: c.length })));
+          const files = await invoke<ExtensionFile[]>("get_extension_files");
+          setScripts(files);
       } catch (e) {
-          console.error(e);
+          console.error("Failed to load extensions:", e);
+          addToast("Failed to load extensions: " + e, "error");
       } finally {
           setIsLoading(false);
       }
@@ -38,10 +35,11 @@ export function ExtensionsTab({ addToast }: ExtensionsTabProps) {
   }, []);
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-      if (e.target.files?.[0]) {
-          const file = e.target.files[0];
+      const file = e.target.files?.[0];
+      if (file) {
           if (!file.name.endsWith('.js')) {
               addToast("Only .js files are supported", "error");
+              e.target.value = '';
               return;
           }
           
@@ -56,7 +54,7 @@ export function ExtensionsTab({ addToast }: ExtensionsTabProps) {
                   if (confirm("Extension installed. Reload application to apply changes?")) {
                       window.location.reload();
                   } else {
-                      loadScripts();
+                      await loadScripts();
                   }
               } catch(err) {
                   addToast("Failed to install extension: " + err, "error");
@@ -64,14 +62,15 @@ export function ExtensionsTab({ addToast }: ExtensionsTabProps) {
           };
           reader.readAsText(file);
       }
+      e.target.value = '';
   };
 
   const handleDelete = async (name: string) => {
       if (confirm(`Delete extension ${name}?`)) {
           try {
               await invoke("delete_extension_script", { fileName: name });
-              addToast(`Extension deleted.`, "success");
-              loadScripts();
+              addToast(`Extension ${name} deleted.`, "success");
+              await loadScripts();
               alert("Please reload the application to completely remove the plugin from memory.");
           } catch(e) {
               addToast("Delete failed: " + e, "error");
@@ -101,8 +100,8 @@ export function ExtensionsTab({ addToast }: ExtensionsTabProps) {
         </div>
 
         <div className="space-y-2 mt-4">
-            {scripts.map((script, i) => (
-                <div key={i} className="flex justify-between items-center bg-gray-950 border border-white/5 p-4 rounded-xl group hover:border-indigo-500/30 transition">
+            {scripts.map((script) => (
+                <div key={script.name} className="flex justify-between items-center bg-gray-950 border border-white/5 p-4 rounded-xl group hover:border-indigo-500/30 transition">
                     <div className="flex items-center gap-3">
                         <div className="p-2 bg-gray-800 rounded-lg text-gray-400"><Puzzle size={16}/></div>
                         <div>

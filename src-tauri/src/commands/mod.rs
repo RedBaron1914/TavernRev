@@ -1,6 +1,7 @@
 use tauri::{AppHandle, Manager, Emitter};
 use std::fs;
 use std::path::PathBuf;
+use serde::{Serialize, Deserialize};
 use crate::database::{self, DbState, Character, Chat, Message, UserPersona};
 use crate::message_extra::MessageExtra;
 use crate::{importer, prompt_engine, script_engine, vector_memory};
@@ -40,6 +41,12 @@ pub fn delete_attachment(app_handle: AppHandle, filename: String) -> Result<(), 
     Ok(())
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExtensionFileInfo {
+    pub name: String,
+    pub size: u64,
+}
+
 #[tauri::command]
 pub async fn save_extension_script(app_handle: AppHandle, file_name: String, content: String) -> Result<(), String> {
     let app_dir = app_handle.path().app_local_data_dir().unwrap_or_default();
@@ -70,8 +77,32 @@ pub async fn delete_extension_script(app_handle: AppHandle, file_name: String) -
     
     if file_path.exists() {
         std::fs::remove_file(file_path).map_err(|e| e.to_string())?;
+        Ok(())
+    } else {
+        Err(format!("Extension file '{}' not found", file_name))
     }
-    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_extension_files(app_handle: AppHandle) -> Result<Vec<ExtensionFileInfo>, String> {
+    let app_dir = app_handle.path().app_local_data_dir().unwrap_or_default();
+    let ext_dir = app_dir.join("extensions");
+    
+    let mut files = Vec::new();
+    if ext_dir.exists() && ext_dir.is_dir() {
+        if let Ok(entries) = std::fs::read_dir(ext_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file() && path.extension().and_then(|s| s.to_str()) == Some("js") {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                    files.push(ExtensionFileInfo { name, size });
+                }
+            }
+        }
+    }
+    files.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    Ok(files)
 }
 
 #[tauri::command]
@@ -95,7 +126,6 @@ pub async fn get_extension_scripts(app_handle: AppHandle) -> Result<Vec<String>,
     Ok(scripts)
 }
 use serde_json::json;
-use serde::Serialize;
 use std::collections::HashMap;
 use base64::{engine::general_purpose, Engine};
 #[tauri::command]

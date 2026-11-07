@@ -265,6 +265,7 @@ pub fn run() {
             commands::sync_pull_all,
             commands::save_extension_script,
             commands::delete_extension_script,
+            commands::get_extension_files,
             commands::get_extension_scripts,
             commands::install_android_update,
             commands::install_desktop_update,
