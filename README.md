@@ -35,8 +35,8 @@ Built natively for **Android** and **Windows**, TavernRev brings the power of ad
 - **Group Scenarios**: Define global contexts that all characters in the group respect.
 - **Mute & Talkativeness**: Fine-tune group dynamics by silencing bots or adjusting their chance to speak.
 
-### ☁️ Multi-Cloud Synchronization
-- **Dropbox & Google Drive**: Keep your characters, personas, and chats in sync across all your devices.
+### ☁️ Easy Multi-Cloud Synchronization
+- **Dropbox & Google Drive**: Keep your characters, personas, and chats in sync across all your devices, all in a few clicks.
 - **Delta Sync**: Only uploads what changed. Synchronize hundreds of chats in milliseconds.
 - **Deep Sync**: Extracts embedded World Info from character cards automatically during sync.
 
