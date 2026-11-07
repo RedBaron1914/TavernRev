@@ -5630,7 +5630,7 @@ dependencies = [
 
 [[package]]
 name = "tavernrev"
-version = "1.6.3"
+version = "1.6.4"
 dependencies = [
  "ab_glyph",
  "android_logger",

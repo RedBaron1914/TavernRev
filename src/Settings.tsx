@@ -618,7 +618,8 @@ export const MacroTester = ({ characterId }: { characterId: number | null }) => 
       const [input, setInput] = useState(`Math: 10 + 5 = {{add::10::5}}
 Logic: 10 > 5 is {{gt::10::5}}
 Var: {{setvar::hp::100}}HP: {{getvar::hp}}
-Damage: {{setvar::hp::{{sub::{{hp}}::15}}}}New HP: {{hp}}`);
+Damage: {{setvar::hp::{{sub::{{hp}}::15}}}}New HP: {{hp}}
+Condition: {{if {{getvar::hp}} >= 50}}Alive!{{else}}Critical!{{/if}}`);
       const [output, setOutput] = useState("");
       
       const handleTest = async () => {
@@ -1975,7 +1976,7 @@ export default function Settings({
             className="w-full py-2 px-3 rounded-xl bg-white/[0.02] hover:bg-white/5 border border-white/5 hover:border-white/10 text-[11px] text-gray-400 hover:text-white transition flex items-center justify-center gap-1.5 cursor-pointer group"
           >
             <Info size={13} className="text-indigo-400 group-hover:scale-110 transition-transform" />
-            <span className="font-medium">TavernRev v1.6.3</span>
+            <span className="font-medium">TavernRev v1.6.4</span>
           </button>
         </div>
       </aside>      {/*MAIN CONTENT AREA */}

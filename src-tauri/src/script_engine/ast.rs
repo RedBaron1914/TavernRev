@@ -12,5 +12,11 @@ pub enum Node {
     Command {
         name: String,
         args: String,
-    }
+    },
+    IfBlock {
+        condition: String,
+        then_body: Vec<Node>,
+        else_body: Option<Vec<Node>>,
+        preserve_whitespace: bool,
+    },
 }

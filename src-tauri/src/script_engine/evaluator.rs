@@ -41,6 +41,7 @@ impl Evaluator {
     pub fn get_globals(&self) -> HashMap<String, String> { self.context.globals.clone() }
     pub fn set_global(&mut self, key: &str, value: &str) { self.context.globals.insert(key.to_string(), value.to_string()); }
 
+    #[async_recursion]
     async fn execute_nodes(&mut self, nodes: Vec<Node>) -> String {
         let mut output = String::new();
         for node in nodes {
@@ -49,10 +50,170 @@ impl Evaluator {
                 Node::Macro { name, args, original } => {
                     output.push_str(&self.execute_macro(&name, &args, &original).await);
                 },
+                Node::IfBlock { condition, then_body, else_body, preserve_whitespace } => {
+                    let is_true = self.evaluate_condition(&condition).await;
+                    let selected_nodes = if is_true {
+                        Some(then_body)
+                    } else {
+                        else_body
+                    };
+
+                    if let Some(nodes_to_run) = selected_nodes {
+                        let evaluated = self.execute_nodes(nodes_to_run).await;
+                        let final_text = if preserve_whitespace {
+                            evaluated
+                        } else {
+                            trim_scoped_content(&evaluated)
+                        };
+                        output.push_str(&final_text);
+                    }
+                },
                 _ => {}
             }
         }
         output
+    }
+
+    #[async_recursion]
+    pub async fn evaluate_condition(&mut self, raw_cond: &str) -> bool {
+        let trimmed = raw_cond.trim();
+        if trimmed.is_empty() {
+            return false;
+        }
+
+        // Check compound || (logical OR)
+        if trimmed.contains("||") {
+            let parts: Vec<&str> = trimmed.split("||").collect();
+            for part in parts {
+                if self.evaluate_condition(part).await {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // Check compound && (logical AND)
+        if trimmed.contains("&&") {
+            let parts: Vec<&str> = trimmed.split("&&").collect();
+            for part in parts {
+                if !self.evaluate_condition(part).await {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        // Check inversion !
+        let (inverted, cond_body) = if let Some(rest) = trimmed.strip_prefix('!') {
+            (true, rest.trim())
+        } else {
+            (false, trimmed)
+        };
+
+        // Evaluate inner macros first (e.g. {{getvar::x}} === 5 or {{gt:10:5}})
+        let resolved = self.evaluate(cond_body).await;
+        let res_trimmed = resolved.trim();
+
+        let raw_result = self.eval_single_condition(res_trimmed);
+        if inverted {
+            !raw_result
+        } else {
+            raw_result
+        }
+    }
+
+    fn resolve_term<'a>(&'a self, term: &'a str) -> std::borrow::Cow<'a, str> {
+        let unq = unquote(term);
+        if let Some(var_name) = unq.strip_prefix('.') {
+            if let Some(val) = self.context.vars.get(var_name.trim()) {
+                return std::borrow::Cow::Borrowed(val.as_str());
+            }
+            return std::borrow::Cow::Borrowed("");
+        }
+        if let Some(var_name) = unq.strip_prefix('$') {
+            if let Some(val) = self.context.globals.get(var_name.trim()) {
+                return std::borrow::Cow::Borrowed(val.as_str());
+            }
+            return std::borrow::Cow::Borrowed("");
+        }
+        std::borrow::Cow::Borrowed(unq)
+    }
+
+    fn eval_single_condition(&self, cond: &str) -> bool {
+        let cond = cond.trim();
+        if cond.is_empty() {
+            return false;
+        }
+
+        // Check comparison operators in order of precedence:
+        // ===, !==, ==, !=, >=, <=, >, <
+        let operators = ["===", "!==", "==", "!=", ">=", "<=", ">", "<"];
+        for op in operators {
+            if let Some(idx) = cond.find(op) {
+                let raw_lhs = cond[..idx].trim();
+                let raw_rhs = cond[idx + op.len()..].trim();
+                let lhs = self.resolve_term(raw_lhs);
+                let rhs = self.resolve_term(raw_rhs);
+
+                // Try numeric comparison first
+                if let (Ok(n1), Ok(n2)) = (lhs.parse::<f64>(), rhs.parse::<f64>()) {
+                    let eps = 1e-9;
+                    return match op {
+                        "===" | "==" => (n1 - n2).abs() < eps,
+                        "!==" | "!=" => (n1 - n2).abs() >= eps,
+                        ">" => n1 > n2,
+                        ">=" => n1 >= n2 || (n1 - n2).abs() < eps,
+                        "<" => n1 < n2,
+                        "<=" => n1 <= n2 || (n1 - n2).abs() < eps,
+                        _ => false,
+                    };
+                }
+
+                // Fallback to string comparison
+                return match op {
+                    "===" | "==" => lhs == rhs,
+                    "!==" | "!=" => lhs != rhs,
+                    ">" => lhs > rhs,
+                    ">=" => lhs >= rhs,
+                    "<" => lhs < rhs,
+                    "<=" => lhs <= rhs,
+                    _ => false,
+                };
+            }
+        }
+
+        // Shorthand .varName (local var)
+        if let Some(var_name) = cond.strip_prefix('.') {
+            if let Some(val) = self.context.vars.get(var_name.trim()) {
+                return !val.is_empty() && !is_false_boolean(val);
+            }
+            return false;
+        }
+
+        // Shorthand $varName (global var)
+        if let Some(var_name) = cond.strip_prefix('$') {
+            if let Some(val) = self.context.globals.get(var_name.trim()) {
+                return !val.is_empty() && !is_false_boolean(val);
+            }
+            return false;
+        }
+
+        // Plain identifier or registered macro lookup without braces
+        if let Some(val) = self.context.vars.get(cond) {
+            return !val.is_empty() && !is_false_boolean(val);
+        }
+        if let Some(val) = self.context.globals.get(cond) {
+            return !val.is_empty() && !is_false_boolean(val);
+        }
+        if cond.eq_ignore_ascii_case("char") {
+            return !self.context.char_name.is_empty();
+        }
+        if cond.eq_ignore_ascii_case("user") {
+            return !self.context.user_name.is_empty();
+        }
+
+        // Otherwise check truthy/falsy of literal string
+        !cond.is_empty() && !is_false_boolean(cond)
     }
 
     #[async_recursion]
@@ -223,7 +384,52 @@ impl Evaluator {
             "time" => Local::now().format("%H:%M").to_string(),
             "date" => Local::now().format("%Y-%m-%d").to_string(),
             "noop" => String::new(),
+            "if" => {
+                if args.len() >= 2 {
+                    let cond = args[0];
+                    let content = args[1..].join("::");
+                    if self.evaluate_condition(cond).await {
+                        self.evaluate(&content).await
+                    } else {
+                        String::new()
+                    }
+                } else {
+                    String::new()
+                }
+            },
+            "else" | "/if" | "endif" => String::new(),
+            "eq" | "==" => {
+                let a = args.first().map(|s| s.trim()).unwrap_or("");
+                let b = args.get(1).map(|s| s.trim()).unwrap_or("");
+                if a == b { "true".to_string() } else { "".to_string() }
+            },
+            "neq" | "!=" => {
+                let a = args.first().map(|s| s.trim()).unwrap_or("");
+                let b = args.get(1).map(|s| s.trim()).unwrap_or("");
+                if a != b { "true".to_string() } else { "".to_string() }
+            },
             _ => {
+                // SillyTavern variable shorthand comparison expressions: {{.var == val}}, {{.var != val}}, etc.
+                if (name.starts_with('.') || name.starts_with('$')) && (name.contains("==") || name.contains("!=") || name.contains('>') || name.contains('<')) {
+                    if self.eval_single_condition(name) {
+                        return "true".to_string();
+                    } else {
+                        return "false".to_string();
+                    }
+                }
+
+                // Shorthand variable read: {{.var}} or {{$var}}
+                if let Some(key) = name.strip_prefix('.') {
+                    if let Some(val) = self.context.vars.get(key) {
+                        return val.clone();
+                    }
+                }
+                if let Some(key) = name.strip_prefix('$') {
+                    if let Some(val) = self.context.globals.get(key) {
+                        return val.clone();
+                    }
+                }
+
                 // Implicit Variable Lookup: {{varName}} -> value
                 if let Some(val) = self.context.vars.get(name) {
                     return val.clone();
@@ -231,6 +437,61 @@ impl Evaluator {
                 original.to_string()
             }
         }
+    }
+}
+
+pub fn is_false_boolean(arg: &str) -> bool {
+    let lower = arg.trim().to_lowercase();
+    matches!(lower.as_str(), "off" | "false" | "0" | "0.0" | "no" | "null" | "undefined")
+}
+
+pub fn trim_scoped_content(content: &str) -> String {
+    if content.is_empty() {
+        return String::new();
+    }
+
+    let lines: Vec<&str> = content.split('\n').collect();
+
+    // Find the first non-empty line to calculate base indentation
+    let mut base_indent = 0;
+    for line in &lines {
+        if !line.trim().is_empty() {
+            base_indent = line.chars().take_while(|c| *c == ' ' || *c == '\t').count();
+            break;
+        }
+    }
+
+    // Dedent and collect
+    let mut result_lines = Vec::new();
+    for line in lines {
+        if line.trim().is_empty() {
+            result_lines.push("");
+        } else {
+            let indent = line.chars().take_while(|c| *c == ' ' || *c == '\t').count();
+            let to_strip = base_indent.min(indent);
+            let mut char_indices = line.char_indices();
+            if let Some((idx, _)) = char_indices.nth(to_strip) {
+                result_lines.push(&line[idx..]);
+            } else {
+                result_lines.push("");
+            }
+        }
+    }
+
+    let joined = result_lines.join("\n");
+    joined.trim().to_string()
+}
+
+fn unquote(s: &str) -> &str {
+    let s = s.trim();
+    if (s.starts_with('"') && s.ends_with('"')) || (s.starts_with('\'') && s.ends_with('\'')) {
+        if s.len() >= 2 {
+            &s[1..s.len() - 1]
+        } else {
+            s
+        }
+    } else {
+        s
     }
 }
 
@@ -274,5 +535,68 @@ mod tests {
         let start = std::time::Instant::now();
         eval.evaluate("{{wait:0.1}}").await;
         assert!(start.elapsed().as_millis() >= 100);
+    }
+
+    #[tokio::test]
+    async fn test_st_if_basic_truthy_falsy() {
+        let mut eval = setup().await;
+        assert_eq!(eval.evaluate("{{if 1}}yes{{else}}no{{/if}}").await, "yes");
+        assert_eq!(eval.evaluate("{{if 0}}yes{{else}}no{{/if}}").await, "no");
+        assert_eq!(eval.evaluate("{{if true}}yes{{else}}no{{/if}}").await, "yes");
+        assert_eq!(eval.evaluate("{{if false}}yes{{else}}no{{/if}}").await, "no");
+        assert_eq!(eval.evaluate("{{if off}}yes{{else}}no{{/if}}").await, "no");
+        assert_eq!(eval.evaluate("{{if}}yes{{else}}no{{/if}}").await, "no");
+    }
+
+    #[tokio::test]
+    async fn test_st_if_comparisons() {
+        let mut eval = setup().await;
+        eval.evaluate("{{setvar:wtv:5}}").await;
+        // The exact user issue case: {{if {{getvar::wtv}} === 5 }} blah {{else}} dah {{/if}}
+        assert_eq!(eval.evaluate("{{if {{getvar::wtv}} === 5}}blah{{else}}dah{{/if}}").await, "blah");
+        assert_eq!(eval.evaluate("{{if {{getvar::wtv}} == 5}}blah{{else}}dah{{/if}}").await, "blah");
+        assert_eq!(eval.evaluate("{{if {{getvar::wtv}} === 6}}blah{{else}}dah{{/if}}").await, "dah");
+        assert_eq!(eval.evaluate("{{if {{getvar::wtv}} !== 6}}blah{{else}}dah{{/if}}").await, "blah");
+        assert_eq!(eval.evaluate("{{if {{getvar::wtv}} > 3}}greater{{else}}lesser{{/if}}").await, "greater");
+        assert_eq!(eval.evaluate("{{if {{getvar::wtv}} <= 5}}match{{else}}no{{/if}}").await, "match");
+    }
+
+    #[tokio::test]
+    async fn test_st_if_variable_shorthands_and_inversion() {
+        let mut eval = setup().await;
+        eval.evaluate("{{setvar:met:true}}").await;
+        assert_eq!(eval.evaluate("{{if .met}}Welcome back!{{else}}Who are you?{{/if}}").await, "Welcome back!");
+        assert_eq!(eval.evaluate("{{if !.met}}Who are you?{{else}}Welcome back!{{/if}}").await, "Welcome back!");
+        assert_eq!(eval.evaluate("{{if !.not_found}}New visitor{{else}}Known{{/if}}").await, "New visitor");
+        assert_eq!(eval.evaluate("{{.met == true}}").await, "true");
+        assert_eq!(eval.evaluate("{{.met == false}}").await, "false");
+    }
+
+    #[tokio::test]
+    async fn test_st_if_nested() {
+        let mut eval = setup().await;
+        eval.evaluate("{{setvar:a:10}}").await;
+        eval.evaluate("{{setvar:b:20}}").await;
+        let script = "{{if {{getvar::a}} === 10}}Outer-A {{if {{getvar::b}} === 20}}Inner-B{{else}}Inner-No{{/if}}{{else}}Outer-No{{/if}}";
+        assert_eq!(eval.evaluate(script).await, "Outer-A Inner-B");
+    }
+
+    #[tokio::test]
+    async fn test_st_if_dedent_and_whitespace_preservation() {
+        let mut eval = setup().await;
+        let formatted = "{{if 1}}\n    # Title\n    Line 2\n{{/if}}";
+        assert_eq!(eval.evaluate(formatted).await, "# Title\nLine 2");
+
+        // {{#if}} flag preserves whitespace
+        let verbatim = "{{#if 1}}\n    # Title\n    Line 2\n{{/if}}";
+        assert_eq!(eval.evaluate(verbatim).await, "\n    # Title\n    Line 2\n");
+    }
+
+    #[tokio::test]
+    async fn test_st_if_lazy_evaluation() {
+        let mut eval = setup().await;
+        // False branch should NOT execute the inner setvar side-effect
+        eval.evaluate("{{if 0}}{{setvar:side:bad}}{{else}}{{setvar:side:good}}{{/if}}").await;
+        assert_eq!(eval.evaluate("{{getvar:side}}").await, "good");
     }
 }

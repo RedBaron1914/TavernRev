@@ -807,4 +807,35 @@ mod tests {
         assert_eq!(msgs[1].role, "assistant");
         assert_eq!(msgs[1].content, "I am half-finished");
     }
+
+    #[tokio::test]
+    async fn test_st_if_in_prompt_assembly() {
+        let modules = vec![
+            PromptModule {
+                identifier: "conditional_module".to_string(),
+                name: "Conditional".to_string(),
+                content: "{{setvar::quest::done}}{{if {{getvar::quest}} === done}}Quest Complete!{{else}}Quest Incomplete{{/if}}".to_string(),
+                role: "system".to_string(),
+                enabled: true,
+                injection_order: 10,
+                injection_depth: 0,
+                injection_position: 0,
+                system_prompt: true,
+                marker: None,
+                forbid_overrides: false,
+                injection_trigger: vec![],
+                exclude_from_visual_compression: false,
+            }
+        ];
+        let char_data = CharacterData::default();
+        let mut eval = setup_eval().await;
+        let wi = WISettings {
+            depth: 0, recursive: false, case_sensitive: false, match_whole_words: false,
+            max_recursion: 0, token_budget: 1000, include_names: false, insertion_strategy: "char_first".to_string(),
+        };
+
+        let (msgs, _, _) = assemble_prompt(modules, vec![], char_data, "User", "", vec![], wi, &mut eval, 1000, String::new()).await;
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].content, "Quest Complete!");
+    }
 }
