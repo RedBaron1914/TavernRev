@@ -45,7 +45,7 @@ Unlike web-wrappers, TavernRev is built on Rust. It handles chats with thousands
 
 ### 🧠 Smart AI Support
 - **Google Gemini 2.5 & 3.0**: Native support for the latest models with **Thinking Level** control (Low/High/Budget).
-- **OpenAI (o1/o3)**: Full support for reasoning models via `Reasoning Effort` settings.
+- **OpenAI **: Full support for reasoning models via `Reasoning Effort` settings.
 - **AI Horde**: Free access to community models with automatic worker listings.
 - **Custom Backends**: Connect to Oobabooga, KoboldCPP, or any OpenAI-compatible API.
 
