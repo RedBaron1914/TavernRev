@@ -707,14 +707,18 @@ pub fn init_db(app_handle: AppHandle) -> Result<Connection> {
     // Triggers for Synchronization
     conn.execute_batch(
         "
+        DROP TRIGGER IF EXISTS tr_update_char_timestamp;
         CREATE TRIGGER IF NOT EXISTS tr_update_char_timestamp 
         AFTER UPDATE ON characters
+        WHEN OLD.updated_at = NEW.updated_at
         BEGIN
             UPDATE characters SET updated_at = CURRENT_TIMESTAMP WHERE id = NEW.id;
         END;
 
+        DROP TRIGGER IF EXISTS tr_update_chat_timestamp;
         CREATE TRIGGER IF NOT EXISTS tr_update_chat_timestamp 
         AFTER UPDATE ON chats
+        WHEN OLD.updated_at = NEW.updated_at
         BEGIN
             UPDATE chats SET updated_at = CURRENT_TIMESTAMP WHERE id = NEW.id;
         END;
@@ -737,8 +741,10 @@ pub fn init_db(app_handle: AppHandle) -> Result<Connection> {
             UPDATE chats SET updated_at = CURRENT_TIMESTAMP WHERE id = OLD.chat_id;
         END;
 
+        DROP TRIGGER IF EXISTS tr_update_group_timestamp;
         CREATE TRIGGER IF NOT EXISTS tr_update_group_timestamp
         AFTER UPDATE ON groups
+        WHEN OLD.updated_at = NEW.updated_at
         BEGIN
             UPDATE groups SET updated_at = CURRENT_TIMESTAMP WHERE id = NEW.id;
         END;
@@ -925,6 +931,88 @@ pub fn update_character(conn: &Connection, char: &Character) -> Result<usize> {
             char.id
         ],
     )
+}
+
+pub fn import_cloud_character(conn: &Connection, char: &Character) -> Result<i64> {
+    let existing_id = find_character_by_uuid(conn, &char.uuid)?;
+    let final_updated_at = if char.updated_at.trim().is_empty() {
+        None
+    } else {
+        Some(char.updated_at.as_str())
+    };
+
+    if let Some(id) = existing_id {
+        if let Some(ts) = final_updated_at {
+            let db_ts = if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(ts) {
+                dt.naive_utc().format("%Y-%m-%d %H:%M:%S").to_string()
+            } else {
+                ts.replace('T', " ").trim_end_matches('Z').to_string()
+            };
+            conn.execute(
+                "UPDATE characters SET 
+                    name = ?1, avatar = ?2, description = ?3, personality = ?4, scenario = ?5, 
+                    first_mes = ?6, mes_example = ?7, creator_notes = ?8, tags = ?9, 
+                    alternate_greetings = ?10, card_data = ?11,
+                    updated_at = ?12
+                 WHERE id = ?13",
+                rusqlite::params![
+                    char.name,
+                    char.avatar,
+                    char.description,
+                    char.personality,
+                    char.scenario,
+                    char.first_mes,
+                    char.mes_example,
+                    char.creator_notes,
+                    char.tags,
+                    char.alternate_greetings,
+                    char.card_data,
+                    db_ts,
+                    id
+                ],
+            )?;
+        } else {
+            let mut updated = char.clone();
+            updated.id = id;
+            update_character(conn, &updated)?;
+        }
+        Ok(id)
+    } else {
+        let uuid = if char.uuid.is_empty() {
+            generate_uuid()
+        } else {
+            char.uuid.clone()
+        };
+        if let Some(ts) = final_updated_at {
+            let db_ts = if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(ts) {
+                dt.naive_utc().format("%Y-%m-%d %H:%M:%S").to_string()
+            } else {
+                ts.replace('T', " ").trim_end_matches('Z').to_string()
+            };
+            conn.execute(
+                "INSERT INTO characters (name, avatar, description, personality, scenario, first_mes, mes_example, creator_notes, tags, alternate_greetings, card_data, uuid, updated_at) 
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                rusqlite::params![
+                    &char.name,
+                    &char.avatar,
+                    &char.description,
+                    &char.personality,
+                    &char.scenario,
+                    &char.first_mes,
+                    &char.mes_example,
+                    &char.creator_notes,
+                    &char.tags,
+                    &char.alternate_greetings,
+                    &char.card_data,
+                    &uuid,
+                    db_ts
+                ],
+            )?;
+            Ok(conn.last_insert_rowid())
+        } else {
+            create_character(conn, char)
+        }
+    }
 }
 
 pub fn delete_character(conn: &Connection, id: i64) -> Result<usize> {
@@ -1485,7 +1573,10 @@ pub fn export_chat_jsonl(conn: &Connection, chat_id: i64) -> Result<String, rusq
             "mes": msg.content,
             "swipes": msg.swipes,
             "swipe_id": msg.swipe_id,
-            "extra": serde_json::from_str::<serde_json::Value>(&msg.extra).unwrap_or_else(|_| serde_json::json!({}))
+            "extra": serde_json::from_str::<serde_json::Value>(&msg.extra).unwrap_or_else(|_| serde_json::json!({})),
+            "images": msg.images.unwrap_or_default(),
+            "sender_id": msg.sender_id,
+            "sender_name": msg.sender_name
         });
         output.push_str(&serde_json::to_string(&entry).unwrap_or_else(|_| "{}".to_string()));
         output.push('\n');
@@ -1567,6 +1658,7 @@ pub fn import_chat_jsonl_data(
     character_id: i64,
     data: &str,
     chat_uuid: Option<&str>,
+    cloud_updated_at: Option<&str>,
 ) -> Result<i64, String> {
     let mut lines = data.lines();
     let header_str = lines.next().ok_or("Empty file")?;
@@ -1577,30 +1669,37 @@ pub fn import_chat_jsonl_data(
     conn.execute("BEGIN TRANSACTION", [])
         .map_err(|e| e.to_string())?;
 
-    // Create chat with UUID if provided
+    // Create or reuse chat with UUID if provided
     let chat_id = match chat_uuid {
         Some(uuid) => {
-            // Delete existing chat to avoid duplicates, inside the transaction
-            if let Ok(Some(id)) = find_chat_by_uuid(conn, uuid) {
+            if let Ok(Some(existing_id)) = find_chat_by_uuid(conn, uuid) {
+                // Keep the chat row, just clear old messages so variables and vectors are preserved
                 let _ = conn.execute(
                     "DELETE FROM messages WHERE chat_id = ?1",
-                    rusqlite::params![id],
+                    rusqlite::params![existing_id],
                 );
-                let _ = conn.execute("DELETE FROM chats WHERE id = ?1", rusqlite::params![id]);
+                let _ = conn.execute(
+                    "UPDATE chats SET name = ?1 WHERE id = ?2",
+                    rusqlite::params![chat_name, existing_id],
+                );
+                existing_id
+            } else {
+                let default_persona_id: Option<i64> = conn
+                    .query_row(
+                        "SELECT id FROM user_personas WHERE is_default = 1 LIMIT 1",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .ok();
+                if let Err(e) = conn.execute(
+                    "INSERT INTO chats (character_id, name, uuid, user_persona_id) VALUES (?1, ?2, ?3, ?4)",
+                    rusqlite::params![character_id, chat_name, uuid, default_persona_id],
+                ) {
+                    let _ = conn.execute("ROLLBACK", []);
+                    return Err(e.to_string());
+                }
+                conn.last_insert_rowid()
             }
-
-            let default_persona_id: Option<i64> = conn
-                .query_row(
-                    "SELECT id FROM user_personas WHERE is_default = 1 LIMIT 1",
-                    [],
-                    |r| r.get(0),
-                )
-                .ok();
-            if let Err(e) = conn.execute("INSERT INTO chats (character_id, name, uuid, user_persona_id) VALUES (?1, ?2, ?3, ?4)", rusqlite::params![character_id, chat_name, uuid, default_persona_id]) {
-                let _ = conn.execute("ROLLBACK", []);
-                return Err(e.to_string());
-            }
-            conn.last_insert_rowid()
         }
         None => match create_chat(conn, character_id, None, chat_name) {
             Ok(id) => id,
@@ -1644,13 +1743,40 @@ pub fn import_chat_jsonl_data(
         let is_system = m["is_system"].as_bool().unwrap_or(false);
         let extra = m["extra"].to_string();
 
+        let images_str = if let Some(imgs) = m.get("images") {
+            if imgs.is_array() {
+                serde_json::to_string(imgs).unwrap_or_else(|_| "[]".to_string())
+            } else if imgs.is_string() {
+                imgs.as_str().unwrap_or("[]").to_string()
+            } else {
+                "[]".to_string()
+            }
+        } else {
+            "[]".to_string()
+        };
+
+        let sender_id = m.get("sender_id").and_then(|v| v.as_i64());
+        let sender_name = m.get("sender_name").and_then(|v| v.as_str());
+
         if let Err(e) = conn.execute(
-            "INSERT INTO messages (chat_id, role, content, timestamp, swipes, swipe_id, is_system, extra) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            rusqlite::params![chat_id, role, content, timestamp, swipes_str, swipe_id, if is_system { 1 } else { 0 }, extra]
+            "INSERT INTO messages (chat_id, role, content, timestamp, swipes, swipe_id, is_system, extra, images, sender_id, sender_name) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            rusqlite::params![chat_id, role, content, timestamp, swipes_str, swipe_id, if is_system { 1 } else { 0 }, extra, images_str, sender_id, sender_name]
         ) {
             let _ = conn.execute("ROLLBACK", []);
             return Err(e.to_string());
         }
+    }
+
+    if let Some(ts) = cloud_updated_at {
+        let db_ts = if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(ts) {
+            dt.naive_utc().format("%Y-%m-%d %H:%M:%S").to_string()
+        } else {
+            ts.replace('T', " ").trim_end_matches('Z').to_string()
+        };
+        let _ = conn.execute(
+            "UPDATE chats SET updated_at = ?1 WHERE id = ?2",
+            rusqlite::params![db_ts, chat_id],
+        );
     }
 
     conn.execute("COMMIT", []).map_err(|e| e.to_string())?;

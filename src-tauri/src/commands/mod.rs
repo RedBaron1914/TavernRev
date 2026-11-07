@@ -352,7 +352,7 @@ pub fn export_chat_jsonl(chat_id: i64, db_state: tauri::State<DbState>) -> Resul
 #[tauri::command]
 pub fn import_chat_jsonl(character_id: i64, data: String, db_state: tauri::State<DbState>) -> Result<i64, String> {
     let conn = db_state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    database::import_chat_jsonl_data(&conn, character_id, &data, None)
+    database::import_chat_jsonl_data(&conn, character_id, &data, None, None)
 }
 
 #[tauri::command]
@@ -1720,15 +1720,33 @@ pub fn logout_gdrive(db_state: tauri::State<DbState>) {
 fn db_time_to_iso(db_time: &str) -> String {
     let t = db_time.trim();
     if t.is_empty() { return String::new(); }
+    if t.ends_with('Z') { return t.to_string(); }
     format!("{}Z", t.replace(" ", "T"))
 }
 
-fn iso_to_timestamp(iso: &str) -> i64 {
-    if iso.is_empty() { return 0; }
-    match chrono::DateTime::parse_from_rfc3339(iso) {
-        Ok(dt) => dt.timestamp(),
-        Err(_) => 0,
+fn parse_sync_timestamp(s: &str) -> i64 {
+    let t = s.trim();
+    if t.is_empty() {
+        return 0;
     }
+    // Direct RFC3339 (handles millis e.g. 2026-11-07T14:32:10.123Z and standard 2026-11-07T14:32:10Z)
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(t) {
+        return dt.timestamp();
+    }
+    // Naive ISO with T
+    if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S") {
+        return dt.and_utc().timestamp();
+    }
+    // Standard SQLite format
+    if let Ok(dt) = chrono::NaiveDateTime::parse_from_str(t, "%Y-%m-%d %H:%M:%S") {
+        return dt.and_utc().timestamp();
+    }
+    // Fallback via db_time_to_iso
+    let formatted = db_time_to_iso(t);
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&formatted) {
+        return dt.timestamp();
+    }
+    0
 }
 
 async fn get_valid_token(db_state: &tauri::State<'_, DbState>) -> Result<String, String> {
@@ -1892,12 +1910,14 @@ async fn push_gdrive(app_handle: tauri::AppHandle, db_state: tauri::State<'_, Db
         let _ = crate::google_drive_manager::upload_file(&token, &name, &personas_id, content, existing_id).await;
 
         if !p.avatar.is_empty() && p.avatar != "user_default.png" {
-            let avatar_path = avatars_dir.join(&p.avatar);
-            if avatar_path.exists() {
-                if let Ok(bytes) = std::fs::read(&avatar_path) {
-                    let avatar_name = &p.avatar;
-                    let existing_avatar_id = cloud_avatars.get(&avatar_name.to_lowercase()).map(|s| s.as_str());
-                    let _ = crate::google_drive_manager::upload_file(&token, avatar_name, &avatars_id, bytes, existing_avatar_id).await;
+            let avatar_name = &p.avatar;
+            if !cloud_avatars.contains_key(&avatar_name.to_lowercase()) {
+                let avatar_path = avatars_dir.join(avatar_name);
+                if avatar_path.exists() {
+                    if let Ok(bytes) = std::fs::read(&avatar_path) {
+                        let _ = crate::google_drive_manager::upload_file(&token, avatar_name, &avatars_id, bytes, None).await;
+                        cloud_avatars.insert(avatar_name.to_lowercase(), "uploaded".to_string());
+                    }
                 }
             }
         }
@@ -1917,7 +1937,9 @@ async fn push_gdrive(app_handle: tauri::AppHandle, db_state: tauri::State<'_, Db
         let mut existing_id = None;
         if let Some((id, cloud_mod)) = cloud_chars.get(&name.to_lowercase()) {
             existing_id = Some(id.as_str());
-            if !local_iso_time.is_empty() && !cloud_mod.is_empty() && cloud_mod >= &local_iso_time {
+            let cloud_ts = parse_sync_timestamp(cloud_mod);
+            let local_ts = parse_sync_timestamp(&local_iso_time);
+            if cloud_ts >= local_ts && local_ts > 0 {
                 continue;
             }
         }
@@ -1928,14 +1950,16 @@ async fn push_gdrive(app_handle: tauri::AppHandle, db_state: tauri::State<'_, Db
             eprintln!("SYNC ERROR: Failed to upload character {}: {}", name, e);
         }
 
-        // Push Avatar
+        // Push Avatar if not present in cloud
         if !char.avatar.is_empty() && char.avatar != "default.png" {
-            let avatar_path = avatars_dir.join(&char.avatar);
-            if avatar_path.exists() {
-                if let Ok(bytes) = std::fs::read(&avatar_path) {
-                    let avatar_name = &char.avatar;
-                    let existing_avatar_id = cloud_avatars.get(&avatar_name.to_lowercase()).map(|s| s.as_str());
-                    let _ = crate::google_drive_manager::upload_file(&token, avatar_name, &avatars_id, bytes, existing_avatar_id).await;
+            let avatar_name = &char.avatar;
+            if !cloud_avatars.contains_key(&avatar_name.to_lowercase()) {
+                let avatar_path = avatars_dir.join(avatar_name);
+                if avatar_path.exists() {
+                    if let Ok(bytes) = std::fs::read(&avatar_path) {
+                        let _ = crate::google_drive_manager::upload_file(&token, avatar_name, &avatars_id, bytes, None).await;
+                        cloud_avatars.insert(avatar_name.to_lowercase(), "uploaded".to_string());
+                    }
                 }
             }
         }
@@ -1955,7 +1979,9 @@ async fn push_gdrive(app_handle: tauri::AppHandle, db_state: tauri::State<'_, Db
         let mut existing_id = None;
         if let Some((id, cloud_mod)) = cloud_groups.get(&name.to_lowercase()) {
             existing_id = Some(id.as_str());
-            if !local_iso_time.is_empty() && !cloud_mod.is_empty() && cloud_mod >= &local_iso_time {
+            let cloud_ts = parse_sync_timestamp(cloud_mod);
+            let local_ts = parse_sync_timestamp(&local_iso_time);
+            if cloud_ts >= local_ts && local_ts > 0 {
                 continue;
             }
         }
@@ -1964,14 +1990,16 @@ async fn push_gdrive(app_handle: tauri::AppHandle, db_state: tauri::State<'_, Db
         let content = serde_json::to_vec(&group).map_err(|e| e.to_string())?;
         crate::google_drive_manager::upload_file(&token, &name, &groups_id, content, existing_id).await?;
         
-        // Push Group Avatar
+        // Push Group Avatar if not present in cloud
         if !group.avatar.is_empty() && group.avatar != "default.png" {
-            let avatar_path = avatars_dir.join(&group.avatar);
-            if avatar_path.exists() {
-                if let Ok(bytes) = std::fs::read(&avatar_path) {
-                    let avatar_name = &group.avatar;
-                    let existing_avatar_id = cloud_avatars.get(&avatar_name.to_lowercase()).map(|s| s.as_str());
-                    let _ = crate::google_drive_manager::upload_file(&token, avatar_name, &avatars_id, bytes, existing_avatar_id).await;
+            let avatar_name = &group.avatar;
+            if !cloud_avatars.contains_key(&avatar_name.to_lowercase()) {
+                let avatar_path = avatars_dir.join(avatar_name);
+                if avatar_path.exists() {
+                    if let Ok(bytes) = std::fs::read(&avatar_path) {
+                        let _ = crate::google_drive_manager::upload_file(&token, avatar_name, &avatars_id, bytes, None).await;
+                        cloud_avatars.insert(avatar_name.to_lowercase(), "uploaded".to_string());
+                    }
                 }
             }
         }
@@ -2000,7 +2028,9 @@ async fn push_gdrive(app_handle: tauri::AppHandle, db_state: tauri::State<'_, Db
         let mut existing_id = None;
         if let Some((cid, cloud_mod)) = cloud_chats.get(&name.to_lowercase()) {
             existing_id = Some(cid.as_str());
-            if !local_iso_time.is_empty() && !cloud_mod.is_empty() && cloud_mod >= &local_iso_time {
+            let cloud_ts = parse_sync_timestamp(cloud_mod);
+            let local_ts = parse_sync_timestamp(&local_iso_time);
+            if cloud_ts >= local_ts && local_ts > 0 {
                 continue;
             }
         }
@@ -2106,30 +2136,25 @@ async fn pull_gdrive(app_handle: tauri::AppHandle, db_state: tauri::State<'_, Db
                 }
             }
 
-            let cloud_mod = file.modified_time.unwrap_or_default();
-            if !local_updated_at.is_empty() && local_updated_at >= cloud_mod {
+            let cloud_mod = file.modified_time.as_deref().unwrap_or_default();
+            let cloud_ts = parse_sync_timestamp(cloud_mod);
+            let local_ts = parse_sync_timestamp(&local_updated_at);
+            if local_ts >= cloud_ts && cloud_ts > 0 {
                 continue;
             }
 
             println!("SYNC: Downloading character {}", name);
             let bytes = crate::google_drive_manager::download_file(&token, &file.id).await?;
-            let char: database::Character = serde_json::from_slice(&bytes).map_err(|e| format!("Decode error for {}: {}", name, e))?;
+            let mut char: database::Character = serde_json::from_slice(&bytes).map_err(|e| format!("Decode error for {}: {}", name, e))?;
+            if char.updated_at.is_empty() && !cloud_mod.is_empty() {
+                char.updated_at = cloud_mod.to_string();
+            }
             
             {
                 let conn = db_state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                let existing_id = database::find_character_by_uuid(&conn, &char.uuid).map_err(|e| e.to_string())?;
-                
-                if let Some(id) = existing_id {
-                    let mut updated_char = char.clone();
-                    updated_char.id = id;
-                    database::update_character(&conn, &updated_char).map_err(|e| e.to_string())?;
-                    println!("SYNC: Updated character {} (ID: {})", updated_char.name, id);
-                    let _ = database::unpack_character_lorebook(&conn, id, &updated_char.card_data);
-                } else {
-                    let new_id = database::create_character(&conn, &char).map_err(|e| e.to_string())?;
-                    println!("SYNC: Created character {} (ID: {})", char.name, new_id);
-                    let _ = database::unpack_character_lorebook(&conn, new_id, &char.card_data);
-                }
+                let char_id = database::import_cloud_character(&conn, &char).map_err(|e| e.to_string())?;
+                println!("SYNC: Imported character {} (ID: {})", char.name, char_id);
+                let _ = database::unpack_character_lorebook(&conn, char_id, &char.card_data);
             } // Lock released here
 
             // Pull Avatar if missing
@@ -2164,14 +2189,18 @@ async fn pull_gdrive(app_handle: tauri::AppHandle, db_state: tauri::State<'_, Db
                     local_updated_at = db_time_to_iso(&updated);
                 }
             }
-            if let Some(cloud_mod) = file.modified_time {
-                if !local_updated_at.is_empty() && !cloud_mod.is_empty() && cloud_mod <= local_updated_at {
-                    continue; // Local is newer or identical
-                }
+            let cloud_mod = file.modified_time.as_deref().unwrap_or_default();
+            let cloud_ts = parse_sync_timestamp(cloud_mod);
+            let local_ts = parse_sync_timestamp(&local_updated_at);
+            if local_ts >= cloud_ts && cloud_ts > 0 {
+                continue; // Local is newer or identical
             }
 
             if let Ok(bytes) = crate::google_drive_manager::download_file(&token, &file.id).await {
-                if let Ok(group_data) = serde_json::from_slice::<database::CloudGroup>(&bytes) {
+                if let Ok(mut group_data) = serde_json::from_slice::<database::CloudGroup>(&bytes) {
+                    if group_data.updated_at.is_empty() && !cloud_mod.is_empty() {
+                        group_data.updated_at = cloud_mod.to_string();
+                    }
                     {
                         let conn = db_state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                         let _ = database::import_cloud_group(&conn, &group_data);
@@ -2220,8 +2249,10 @@ async fn pull_gdrive(app_handle: tauri::AppHandle, db_state: tauri::State<'_, Db
                 }
             }
 
-            let cloud_mod = file.modified_time.unwrap_or_default();
-            if !local_updated_at.is_empty() && local_updated_at >= cloud_mod {
+            let cloud_mod = file.modified_time.as_deref().unwrap_or_default();
+            let cloud_ts = parse_sync_timestamp(cloud_mod);
+            let local_ts = parse_sync_timestamp(&local_updated_at);
+            if local_ts >= cloud_ts && cloud_ts > 0 {
                 continue;
             }
 
@@ -2260,7 +2291,7 @@ async fn pull_gdrive(app_handle: tauri::AppHandle, db_state: tauri::State<'_, Db
                 }
             };
 
-            if let Err(e) = database::import_chat_jsonl_data(&conn, final_char_id, &data, Some(uuid)) {
+            if let Err(e) = database::import_chat_jsonl_data(&conn, final_char_id, &data, Some(uuid), Some(cloud_mod)) {
                 eprintln!("SYNC ERROR: Failed to import chat {}: {}", uuid, e);
             }        }
     }
@@ -2280,10 +2311,11 @@ pub async fn sync_push_chat(chat_id: i64, db_state: tauri::State<'_, DbState>) -
     let name = format!("{}.jsonl", uuid);
 
     let provider = {
-        let conn = db_state.0.lock().unwrap();
-        if conn.query_row("SELECT token FROM cloud_tokens WHERE provider = 'gdrive'", [], |_| Ok(())).is_ok() {
+        let conn = db_state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let vars = database::get_global_variables(&conn).unwrap_or_default();
+        if vars.contains_key("gdrive_token") {
             "gdrive"
-        } else if conn.query_row("SELECT token FROM cloud_tokens WHERE provider = 'dropbox'", [], |_| Ok(())).is_ok() {
+        } else if vars.contains_key("dropbox_token") {
             "dropbox"
         } else {
             ""
@@ -2340,6 +2372,13 @@ pub async fn sync_push_all(provider: String, app_handle: tauri::AppHandle, db_st
         }
     }
 
+    let mut cloud_avatars = std::collections::HashSet::new();
+    if let Ok(files) = crate::sync_manager::list_folder(&token, "/avatars").await {
+        for f in files {
+            cloud_avatars.insert(f.path.to_lowercase());
+        }
+    }
+
     // --- User Personas ---
     let personas = {
         let conn = db_state.0.lock().unwrap();
@@ -2354,11 +2393,14 @@ pub async fn sync_push_all(provider: String, app_handle: tauri::AppHandle, db_st
         let _ = crate::sync_manager::upload_file(&token, &path, content, None).await;
 
         if !p.avatar.is_empty() && p.avatar != "user_default.png" {
-            let avatar_path = avatars_dir.join(&p.avatar);
-            if avatar_path.exists() {
-                if let Ok(bytes) = std::fs::read(&avatar_path) {
-                    let cloud_path = format!("/avatars/{}", p.avatar);
-                    let _ = crate::sync_manager::upload_file(&token, &cloud_path, bytes, None).await;
+            let cloud_path = format!("/avatars/{}", p.avatar);
+            if !cloud_avatars.contains(&cloud_path.to_lowercase()) {
+                let avatar_path = avatars_dir.join(&p.avatar);
+                if avatar_path.exists() {
+                    if let Ok(bytes) = std::fs::read(&avatar_path) {
+                        let _ = crate::sync_manager::upload_file(&token, &cloud_path, bytes, None).await;
+                        cloud_avatars.insert(cloud_path.to_lowercase());
+                    }
                 }
             }
         }
@@ -2376,7 +2418,9 @@ pub async fn sync_push_all(provider: String, app_handle: tauri::AppHandle, db_st
         let local_iso_time = db_time_to_iso(&char.updated_at);
         
         if let Some(cloud_mod) = cloud_chars.get(&path.to_lowercase()) {
-            if !local_iso_time.is_empty() && iso_to_timestamp(cloud_mod) >= iso_to_timestamp(&local_iso_time) {
+            let cloud_ts = parse_sync_timestamp(cloud_mod);
+            let local_ts = parse_sync_timestamp(&local_iso_time);
+            if cloud_ts >= local_ts && local_ts > 0 {
                 continue;
             }
         }
@@ -2388,13 +2432,16 @@ pub async fn sync_push_all(provider: String, app_handle: tauri::AppHandle, db_st
             eprintln!("SYNC ERROR: Failed to upload character {}: {}", path, e);
         }
 
-        // Push Avatar
+        // Push Avatar if not already in cloud
         if !char.avatar.is_empty() && char.avatar != "default.png" {
-            let avatar_path = avatars_dir.join(&char.avatar);
-            if avatar_path.exists() {
-                if let Ok(bytes) = std::fs::read(&avatar_path) {
-                    let cloud_path = format!("/avatars/{}", char.avatar);
-                    let _ = crate::sync_manager::upload_file(&token, &cloud_path, bytes, None).await;
+            let cloud_path = format!("/avatars/{}", char.avatar);
+            if !cloud_avatars.contains(&cloud_path.to_lowercase()) {
+                let avatar_path = avatars_dir.join(&char.avatar);
+                if avatar_path.exists() {
+                    if let Ok(bytes) = std::fs::read(&avatar_path) {
+                        let _ = crate::sync_manager::upload_file(&token, &cloud_path, bytes, None).await;
+                        cloud_avatars.insert(cloud_path.to_lowercase());
+                    }
                 }
             }
         }
@@ -2420,7 +2467,9 @@ pub async fn sync_push_all(provider: String, app_handle: tauri::AppHandle, db_st
         let local_iso_time = db_time_to_iso(&group.updated_at);
         
         if let Some(cloud_mod) = cloud_groups.get(&path.to_lowercase()) {
-            if !local_iso_time.is_empty() && iso_to_timestamp(cloud_mod) >= iso_to_timestamp(&local_iso_time) {
+            let cloud_ts = parse_sync_timestamp(cloud_mod);
+            let local_ts = parse_sync_timestamp(&local_iso_time);
+            if cloud_ts >= local_ts && local_ts > 0 {
                 continue;
             }
         }
@@ -2430,13 +2479,16 @@ pub async fn sync_push_all(provider: String, app_handle: tauri::AppHandle, db_st
         let time_arg = if local_iso_time.is_empty() { None } else { Some(local_iso_time.as_str()) };
         let _ = crate::sync_manager::upload_file(&token, &path, content, time_arg).await;
         
-        // Push Group Avatar
+        // Push Group Avatar if not already in cloud
         if !group.avatar.is_empty() && group.avatar != "default.png" {
-            let avatar_path = avatars_dir.join(&group.avatar);
-            if avatar_path.exists() {
-                if let Ok(bytes) = std::fs::read(&avatar_path) {
-                    let cloud_path = format!("/avatars/{}", group.avatar);
-                    let _ = crate::sync_manager::upload_file(&token, &cloud_path, bytes, None).await;
+            let cloud_path = format!("/avatars/{}", group.avatar);
+            if !cloud_avatars.contains(&cloud_path.to_lowercase()) {
+                let avatar_path = avatars_dir.join(&group.avatar);
+                if avatar_path.exists() {
+                    if let Ok(bytes) = std::fs::read(&avatar_path) {
+                        let _ = crate::sync_manager::upload_file(&token, &cloud_path, bytes, None).await;
+                        cloud_avatars.insert(cloud_path.to_lowercase());
+                    }
                 }
             }
         }
@@ -2463,7 +2515,9 @@ pub async fn sync_push_all(provider: String, app_handle: tauri::AppHandle, db_st
         let local_iso_time = db_time_to_iso(&updated_at);
 
         if let Some(cloud_mod) = cloud_chats.get(&path.to_lowercase()) {
-            if !local_iso_time.is_empty() && iso_to_timestamp(cloud_mod) >= iso_to_timestamp(&local_iso_time) {
+            let cloud_ts = parse_sync_timestamp(cloud_mod);
+            let local_ts = parse_sync_timestamp(&local_iso_time);
+            if cloud_ts >= local_ts && local_ts > 0 {
                 continue;
             }
         }
@@ -2559,30 +2613,25 @@ pub async fn sync_pull_all(provider: String, app_handle: tauri::AppHandle, db_st
                 }
             }
 
-            if !local_updated_at.is_empty() && local_updated_at >= file.client_modified {
+            let cloud_mod = &file.client_modified;
+            let cloud_ts = parse_sync_timestamp(cloud_mod);
+            let local_ts = parse_sync_timestamp(&local_updated_at);
+            if local_ts >= cloud_ts && cloud_ts > 0 {
                 continue;
             }
 
             println!("SYNC: Downloading character {}", path);
             let bytes = crate::sync_manager::download_file(&token, &path).await?;
-            let char: database::Character = serde_json::from_slice(&bytes).map_err(|e| format!("Decode error for {}: {}", path, e))?;
+            let mut char: database::Character = serde_json::from_slice(&bytes).map_err(|e| format!("Decode error for {}: {}", path, e))?;
+            if char.updated_at.is_empty() && !cloud_mod.is_empty() {
+                char.updated_at = cloud_mod.to_string();
+            }
             
             {
                 let conn = db_state.0.lock().unwrap();
-                let existing_id = database::find_character_by_uuid(&conn, &char.uuid).map_err(|e| e.to_string())?;
-                
-                if let Some(id) = existing_id {
-                    let mut updated_char = char.clone();
-                    updated_char.id = id;
-                    database::update_character(&conn, &updated_char).map_err(|e| e.to_string())?;
-                    println!("SYNC: Updated character {} (ID: {})", updated_char.name, id);
-                    // Repack lorebook just in case it changed
-                    let _ = database::unpack_character_lorebook(&conn, id, &updated_char.card_data);
-                } else {
-                    let new_id = database::create_character(&conn, &char).map_err(|e| e.to_string())?;
-                    println!("SYNC: Created character {} (ID: {})", char.name, new_id);
-                    let _ = database::unpack_character_lorebook(&conn, new_id, &char.card_data);
-                }
+                let char_id = database::import_cloud_character(&conn, &char).map_err(|e| e.to_string())?;
+                println!("SYNC: Imported character {} (ID: {})", char.name, char_id);
+                let _ = database::unpack_character_lorebook(&conn, char_id, &char.card_data);
             } // Lock released here
 
             // Pull Avatar if missing
@@ -2616,13 +2665,18 @@ pub async fn sync_pull_all(provider: String, app_handle: tauri::AppHandle, db_st
                     local_updated_at = db_time_to_iso(&updated);
                 }
             }
-            let cloud_mod = file.client_modified;
-            if !local_updated_at.is_empty() && cloud_mod <= local_updated_at {
+            let cloud_mod = &file.client_modified;
+            let cloud_ts = parse_sync_timestamp(cloud_mod);
+            let local_ts = parse_sync_timestamp(&local_updated_at);
+            if local_ts >= cloud_ts && cloud_ts > 0 {
                 continue; // Local is newer or identical
             }
 
             if let Ok(bytes) = crate::sync_manager::download_file(&token, &path).await {
-                if let Ok(group_data) = serde_json::from_slice::<database::CloudGroup>(&bytes) {
+                if let Ok(mut group_data) = serde_json::from_slice::<database::CloudGroup>(&bytes) {
+                    if group_data.updated_at.is_empty() && !cloud_mod.is_empty() {
+                        group_data.updated_at = cloud_mod.to_string();
+                    }
                     {
                         let conn = db_state.0.lock().unwrap();
                         let _ = database::import_cloud_group(&conn, &group_data);
@@ -2670,7 +2724,10 @@ pub async fn sync_pull_all(provider: String, app_handle: tauri::AppHandle, db_st
                 }
             }
 
-            if !local_updated_at.is_empty() && local_updated_at >= file.client_modified {
+            let cloud_mod = &file.client_modified;
+            let cloud_ts = parse_sync_timestamp(cloud_mod);
+            let local_ts = parse_sync_timestamp(&local_updated_at);
+            if local_ts >= cloud_ts && cloud_ts > 0 {
                 continue;
             }
 
@@ -2709,7 +2766,7 @@ pub async fn sync_pull_all(provider: String, app_handle: tauri::AppHandle, db_st
                 }
             };
 
-            if let Err(e) = database::import_chat_jsonl_data(&conn, final_char_id, &data, Some(uuid)) {
+            if let Err(e) = database::import_chat_jsonl_data(&conn, final_char_id, &data, Some(uuid), Some(cloud_mod)) {
                 eprintln!("SYNC ERROR: Failed to import chat {}: {}", uuid, e);
             }        }
     }
