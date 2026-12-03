@@ -604,9 +604,18 @@ pub async fn prepare_prompt(
         });
     }
 
+    let is_visual_compression = ctx.preset.visual_compression.enabled && ctx.profile.api_type != "horde";
     match ctx.profile.post_processing.as_str() {
         "merge" | "tools" | "merge_tools" => { messages = transformers::merge_consecutive_roles(messages); },
-        "semi_strict" | "strict" | "semi_strict_tools" | "strict_tools" => { messages = transformers::enforce_alternating_roles(messages); },
+        "semi_strict" | "strict" | "semi_strict_tools" | "strict_tools" => {
+            if is_visual_compression {
+                // Keep system modules with role "system" for unified visual compression aggregation;
+                // strict role alternation is finalized cleanly by sanitize_transformed_roles after compression.
+                messages = transformers::merge_consecutive_roles(messages);
+            } else {
+                messages = transformers::enforce_alternating_roles(messages);
+            }
+        },
         _ => { if ctx.preset.squash_system_messages { messages = transformers::merge_consecutive_roles(messages); } }
     }
 

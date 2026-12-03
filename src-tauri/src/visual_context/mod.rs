@@ -86,81 +86,110 @@ pub fn apply_visual_compression(
     }
 
     // 1. Process System / Lore / Persona / Memory Prompts
+    // In accordance with Pxpipe standards, all compressable system modules are unified into a single
+    // comprehensive document, preserving section clarity, so they are rasterized together into image(s)
+    // without leaking uncompressed fragments or duplicating raw text in the final API payload.
+    let mut excluded_system_msgs = Vec::new();
+    let mut compressable_system_msgs = Vec::new();
+    let mut unified_system_text = String::new();
+    let mut total_system_chars = 0;
+
     for sys in system_msgs {
         if sys.exclude_from_visual_compression {
-            transformed.push(sys);
-            continue;
+            excluded_system_msgs.push(sys);
+        } else {
+            let text_content = match &sys.content {
+                Some(OpenAIContent::Text(t)) => t.trim().to_string(),
+                Some(OpenAIContent::Array(parts)) => {
+                    parts.iter().filter_map(|p| p.text.clone()).collect::<Vec<_>>().join("\n").trim().to_string()
+                }
+                _ => String::new(),
+            };
+            if !text_content.is_empty() {
+                if !unified_system_text.is_empty() {
+                    unified_system_text.push_str("\n\n");
+                }
+                unified_system_text.push_str(&text_content);
+                total_system_chars += text_content.chars().count();
+            }
+            compressable_system_msgs.push(sys);
         }
+    }
 
-        let text_content = match &sys.content {
-            Some(OpenAIContent::Text(t)) => t.clone(),
-            _ => String::new(),
-        };
+    // Place any excluded system messages at the top (as raw system instructions)
+    for excl in excluded_system_msgs {
+        transformed.push(excl);
+    }
 
-        if settings.compress_system && text_content.chars().count() >= settings.min_chars_threshold {
-            match render::render_text_to_images(&text_content, &profile) {
-                Ok(images) if !images.is_empty() => {
-                    total_compressed_chars += text_content.chars().count();
-                    total_images += images.len();
+    if settings.compress_system && total_system_chars >= settings.min_chars_threshold && !unified_system_text.is_empty() {
+        match render::render_text_to_images(&unified_system_text, &profile) {
+            Ok(images) if !images.is_empty() => {
+                total_compressed_chars += total_system_chars;
+                total_images += images.len();
 
-                    let mut parts = vec![OpenAIPart {
-                        part_type: "text".to_string(),
-                        text: Some(profile.banner_intro.clone()),
-                        image_url: None,
-                    }];
+                let mut parts = vec![OpenAIPart {
+                    part_type: "text".to_string(),
+                    text: Some(profile.banner_intro.clone()),
+                    image_url: None,
+                }];
 
-                    for img_url in images {
-                        parts.push(OpenAIPart {
-                            part_type: "image_url".to_string(),
-                            text: None,
-                            image_url: Some(OpenAIImageUrl { url: img_url, detail: Some("high".to_string()) }),
-                        });
-                    }
-
+                for img_url in images {
                     parts.push(OpenAIPart {
-                        part_type: "text".to_string(),
-                        text: Some(profile.banner_outro.clone()),
-                        image_url: None,
+                        part_type: "image_url".to_string(),
+                        text: None,
+                        image_url: Some(OpenAIImageUrl { url: img_url, detail: Some("high".to_string()) }),
                     });
+                }
 
-                    // Synthesize as user message because Anthropic and some gateways require images in user role
+                parts.push(OpenAIPart {
+                    part_type: "text".to_string(),
+                    text: Some(profile.banner_outro.clone()),
+                    image_url: None,
+                });
+
+                // Synthesize as user message because Anthropic, Gemini, and some gateways require images in user role
+                transformed.push(OpenAIMessage {
+                    role: "user".to_string(),
+                    content: Some(OpenAIContent::Array(parts)),
+                    tool_calls: None,
+                    tool_call_id: None,
+                    exclude_from_visual_compression: false,
+                });
+
+                // Determine the role of the next message that will follow this system block:
+                // If history will be compressed, the next message is the history image which has role "user".
+                // If history will NOT be compressed, the next message is conv_msgs.first().
+                let will_compress_history = settings.compress_history && {
+                    let keep = settings.history_keep_tail.min(conv_msgs.len());
+                    conv_msgs.len().saturating_sub(keep) > 0
+                };
+
+                let next_is_assistant = if will_compress_history {
+                    false // next will be user (history archive image)
+                } else {
+                    conv_msgs.first().map(|m| m.role == "assistant").unwrap_or(false)
+                };
+
+                if !next_is_assistant {
                     transformed.push(OpenAIMessage {
-                        role: "user".to_string(),
-                        content: Some(OpenAIContent::Array(parts)),
+                        role: "assistant".to_string(),
+                        content: Some(OpenAIContent::Text("[System documentation and character context loaded into memory.]".to_string())),
                         tool_calls: None,
                         tool_call_id: None,
                         exclude_from_visual_compression: false,
                     });
-
-                    // Determine the role of the next message that will follow this system block:
-                    // If history will be compressed, the next message is the history image which has role "user".
-                    // If history will NOT be compressed, the next message is conv_msgs.first().
-                    let will_compress_history = settings.compress_history && {
-                        let keep = settings.history_keep_tail.min(conv_msgs.len());
-                        conv_msgs.len().saturating_sub(keep) > 0
-                    };
-
-                    let next_is_assistant = if will_compress_history {
-                        false // next will be user (history archive image)
-                    } else {
-                        conv_msgs.first().map(|m| m.role == "assistant").unwrap_or(false)
-                    };
-
-                    if !next_is_assistant {
-                        transformed.push(OpenAIMessage {
-                            role: "assistant".to_string(),
-                            content: Some(OpenAIContent::Text("[System documentation and character context loaded into memory.]".to_string())),
-                            tool_calls: None,
-                            tool_call_id: None,
-                            exclude_from_visual_compression: false,
-                        });
-                    }
                 }
-                _ => {
+            }
+            _ => {
+                // Rendering failed: fallback to raw text for all compressable messages
+                for sys in compressable_system_msgs {
                     transformed.push(sys);
                 }
             }
-        } else {
+        }
+    } else {
+        // Threshold not reached or compress_system disabled: keep as raw text
+        for sys in compressable_system_msgs {
             transformed.push(sys);
         }
     }
@@ -571,5 +600,68 @@ mod tests {
             }
         });
         assert!(has_raw_rule, "Excluded prompt module must remain as raw text and not be replaced by image!");
+    }
+
+    #[test]
+    fn test_unification_of_multiple_small_system_modules() {
+        let mut settings = VisualCompressionSettings::default();
+        settings.enabled = true;
+        settings.min_chars_threshold = 100;
+        settings.compress_system = true;
+
+        // 3 separate small system messages (40+ chars each), individually < 100 threshold, but together > 120 chars >= 100
+        let messages = vec![
+            OpenAIMessage {
+                role: "system".to_string(),
+                content: Some(OpenAIContent::Text("[System Instruction: You are a helpful companion in this journey.]".to_string())),
+                tool_calls: None,
+                tool_call_id: None,
+                exclude_from_visual_compression: false,
+            },
+            OpenAIMessage {
+                role: "system".to_string(),
+                content: Some(OpenAIContent::Text("[Character: Alice is an adventurous alchemist exploring ruins.]".to_string())),
+                tool_calls: None,
+                tool_call_id: None,
+                exclude_from_visual_compression: false,
+            },
+            OpenAIMessage {
+                role: "system".to_string(),
+                content: Some(OpenAIContent::Text("[Scenario: Exploring the deep forgotten crystal cavern system.]".to_string())),
+                tool_calls: None,
+                tool_call_id: None,
+                exclude_from_visual_compression: false,
+            },
+            OpenAIMessage {
+                role: "user".to_string(),
+                content: Some(OpenAIContent::Text("Hello Alice!".to_string())),
+                tool_calls: None,
+                tool_call_id: None,
+                exclude_from_visual_compression: false,
+            },
+        ];
+
+        let (transformed, chars, imgs) = apply_visual_compression(messages, &settings, "claude-fable-5");
+        assert!(imgs > 0, "Expected all modules to be unified and compressed together into image(s)");
+        assert!(chars >= 120);
+
+        // Ensure NONE of the 3 compressable system messages leak into transformed messages as raw text!
+        for msg in &transformed {
+            if let Some(OpenAIContent::Text(t)) = &msg.content {
+                assert!(!t.contains("helpful companion"), "System instruction leaked as raw text!");
+                assert!(!t.contains("adventurous alchemist"), "Character description leaked as raw text!");
+                assert!(!t.contains("crystal cavern"), "Scenario leaked as raw text!");
+            }
+        }
+
+        // Live user turn must still exist
+        let has_live_user = transformed.iter().any(|m| {
+            if let Some(OpenAIContent::Text(t)) = &m.content {
+                t == "Hello Alice!"
+            } else {
+                false
+            }
+        });
+        assert!(has_live_user, "Live user turn must remain intact");
     }
 }
