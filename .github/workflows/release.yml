@@ -61,10 +61,20 @@ jobs:
         if: matrix.os == 'ubuntu-22.04'
         run: |
           ONNX_VERSION=1.23.0
-          curl -L https://github.com/microsoft/onnxruntime/releases/download/v${ONNX_VERSION}/onnxruntime-linux-x64-${ONNX_VERSION}.tgz -o onnx.tgz
-          tar -xzf onnx.tgz
-          cp onnxruntime-linux-x64-${ONNX_VERSION}/lib/libonnxruntime.so.${ONNX_VERSION} src-tauri/libonnxruntime.so
-          rm -rf onnxruntime-linux-x64-${ONNX_VERSION} onnx.tgz
+          GH_URL="https://github.com/microsoft/onnxruntime/releases/download/v${ONNX_VERSION}/onnxruntime-linux-x64-${ONNX_VERSION}.tgz"
+          NUGET_URL="https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/${ONNX_VERSION}/microsoft.ml.onnxruntime.${ONNX_VERSION}.nupkg"
+          if curl -fsSL "$GH_URL" -o onnx.tgz; then
+            tar -xzf onnx.tgz
+            cp "onnxruntime-linux-x64-${ONNX_VERSION}/lib/libonnxruntime.so.${ONNX_VERSION}" src-tauri/libonnxruntime.so
+            rm -rf "onnxruntime-linux-x64-${ONNX_VERSION}" onnx.tgz
+          else
+            echo "GitHub release unavailable, falling back to official Microsoft NuGet package..."
+            rm -f onnx.tgz
+            curl -fsSL "$NUGET_URL" -o onnx.nupkg
+            unzip -p onnx.nupkg runtimes/linux-x64/native/libonnxruntime.so > src-tauri/libonnxruntime.so
+            chmod 755 src-tauri/libonnxruntime.so
+            rm -f onnx.nupkg
+          fi
 
       - name: Build Tauri App
         env:
