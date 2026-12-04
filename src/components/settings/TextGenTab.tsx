@@ -1,4 +1,4 @@
-import { SlidersHorizontal, Plus, Trash2, Download, Save, Ban, Settings as SettingsIcon, Eye, Minimize2 } from "lucide-react";
+import { SlidersHorizontal, Plus, Trash2, Download, Upload, Save, Ban, Settings as SettingsIcon, Eye, Minimize2 } from "lucide-react";
 import { InputField, Preset, REASONING_OPTIONS, SelectField, Slider, Toggle, DEFAULT_VISUAL_COMPRESSION } from "./shared";
 import { useTranslation } from 'react-i18next'
 
@@ -9,6 +9,7 @@ interface TextGenTabProps {
   handleCreatePreset: () => void;
   handleDeletePreset: () => void;
   handleImportPreset: (e: React.ChangeEvent<HTMLInputElement>) => void;
+  handleSavePresetAs?: () => void;
   handleExportPreset: () => void;
   formData: Preset;
   handleFieldChange: (field: keyof Preset, value: any) => void;
@@ -23,6 +24,7 @@ export function TextGenTab({
   handleCreatePreset,
   handleDeletePreset,
   handleImportPreset,
+  handleSavePresetAs,
   handleExportPreset,
   formData,
   handleFieldChange,
@@ -32,8 +34,8 @@ export function TextGenTab({
   const { t } = useTranslation()
   return (
     <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      {/* Mobile Preset Selector */}
-      <div className={`${compact ? "space-y-4" : "md:hidden flex justify-between items-center"} bg-gray-900/30 p-4 rounded-2xl border border-white/5`}>
+      {/* Mobile / Compact Preset Selector */}
+      <div className={`${compact ? "space-y-4" : "md:hidden space-y-4"} bg-gray-900/30 p-4 rounded-2xl border border-white/5 overflow-hidden`}>
         <div className="flex flex-col">
           <h3 className="text-lg font-bold text-white flex items-center gap-2">
             <SlidersHorizontal size={20} /> {t('preset', 'Preset')}
@@ -42,11 +44,11 @@ export function TextGenTab({
             {t('configuration', 'Configuration')}
           </span>
         </div>
-        <div className={`${compact ? "grid grid-cols-4 gap-2" : "flex gap-2 items-center"}`}>
+        <div className="grid grid-cols-5 gap-2">
           <select
             value={activePresetFile || ""}
             onChange={(e) => loadPresetData(e.target.value)}
-            className={`bg-gray-950 border border-gray-700 text-white text-sm rounded-lg px-3 py-2 focus:outline-none focus:border-indigo-500 ${compact ? "col-span-4 w-full" : "max-w-[150px]"}`}
+            className="col-span-5 w-full min-w-0 bg-gray-950 border border-gray-700 text-white text-sm rounded-lg px-3 py-2 focus:outline-none focus:border-indigo-500"
           >
             {presetsList.map((f) => (
               <option key={f} value={f}>
@@ -54,25 +56,25 @@ export function TextGenTab({
               </option>
             ))}
           </select>
-            <button
-              onClick={handleCreatePreset}
-              className={`bg-gray-800 hover:bg-gray-700 rounded-lg text-emerald-400 hover:text-emerald-300 transition ${compact ? "h-11 w-full flex items-center justify-center" : "p-2"}`}
-              title={t('newPreset', 'New Preset')}
-            >
-              <Plus size={20} />
+          <button
+            onClick={handleCreatePreset}
+            className="h-11 w-full flex items-center justify-center bg-gray-800 hover:bg-gray-700 rounded-lg text-emerald-400 hover:text-emerald-300 transition"
+            title={t('newPreset', 'New Preset')}
+          >
+            <Plus size={18} />
           </button>
-            <button
-              onClick={handleDeletePreset}
-              className={`bg-gray-800 hover:bg-gray-700 rounded-lg text-red-400 hover:text-red-300 transition ${compact ? "h-11 w-full flex items-center justify-center" : "p-2"}`}
-              title={t('deletePreset', 'Delete Preset')}
-            >
-              <Trash2 size={20} />
+          <button
+            onClick={handleDeletePreset}
+            className="h-11 w-full flex items-center justify-center bg-gray-800 hover:bg-gray-700 rounded-lg text-red-400 hover:text-red-300 transition"
+            title={t('deletePreset', 'Delete Preset')}
+          >
+            <Trash2 size={18} />
           </button>
           <label
-            className={`bg-gray-800 hover:bg-gray-700 rounded-lg text-gray-400 hover:text-white transition cursor-pointer ${compact ? "h-11 w-full flex items-center justify-center" : "p-2"}`}
+            className="h-11 w-full flex items-center justify-center bg-gray-800 hover:bg-gray-700 rounded-lg text-gray-400 hover:text-white transition cursor-pointer"
             title={t('importPreset', 'Import Preset')}
           >
-            <Download size={20} />
+            <Download size={18} />
             <input
               type="file"
               accept=".json"
@@ -80,20 +82,41 @@ export function TextGenTab({
               className="hidden"
             />
           </label>
-            <button
-              onClick={handleExportPreset}
-              className={`bg-gray-800 hover:bg-gray-700 rounded-lg text-gray-400 hover:text-white transition ${compact ? "h-11 w-full flex items-center justify-center" : "p-2"}`}
-              title={t('saveexportPreset', 'Save/Export Preset')}
-            >
-              <Save size={20} />
+          <button
+            onClick={handleSavePresetAs || handleExportPreset}
+            className="h-11 w-full flex items-center justify-center bg-gray-800 hover:bg-gray-700 rounded-lg text-gray-400 hover:text-white transition"
+            title={t('savePresetAs', 'Save Preset As')}
+          >
+            <Save size={18} />
+          </button>
+          <button
+            onClick={handleExportPreset}
+            className="h-11 w-full flex items-center justify-center bg-gray-800 hover:bg-gray-700 rounded-lg text-indigo-400 hover:text-indigo-300 transition"
+            title={t('exportPreset', 'Export Preset (.json)')}
+          >
+            <Upload size={18} />
           </button>
         </div>
       </div>
 
       <div className={`bg-gray-900/30 rounded-2xl border border-white/5 ${compact ? "p-4" : "p-6"}`}>
-        <h3 className="text-lg font-bold text-indigo-400 flex items-center gap-2 mb-6">
-          <SlidersHorizontal size={20} /> {t('sampling', 'Sampling')}
-        </h3>
+        <div className="flex items-center justify-between gap-2 mb-6">
+          <h3 className="text-lg font-bold text-indigo-400 flex items-center gap-2">
+            <SlidersHorizontal size={20} /> {t('sampling', 'Sampling')}
+          </h3>
+          {!compact && (
+            <div className="hidden md:flex items-center gap-2">
+              <button
+                onClick={handleExportPreset}
+                className="px-3 py-1.5 bg-gray-800 hover:bg-gray-700 text-indigo-300 hover:text-white rounded-lg text-xs font-medium flex items-center gap-1.5 border border-white/10 transition"
+                title={t('exportPreset', 'Export Preset (.json)')}
+              >
+                <Upload size={14} />
+                <span>{t('exportPreset', 'Export Preset (.json)')}</span>
+              </button>
+            </div>
+          )}
+        </div>
         <div className="grid grid-cols-1 gap-x-8 gap-y-6">
           <Slider
             label="Temperature"

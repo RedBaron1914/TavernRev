@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Save,
   Download,
+  Upload,
   Settings as SettingsIcon,
   SlidersHorizontal,
   Plus,
@@ -54,6 +55,7 @@ import { DebugConsole } from "./components/DebugConsole";
 import {
   DEFAULT_PRESET_VALUES,
   coerceConnectionFieldValue,
+  exportPresetFile,
   fetchAvailableModels,
   loadConnectionProfileFile,
   loadUiSettingsFromStorage,
@@ -1237,7 +1239,7 @@ export default function Settings({
     });
   }, []);
 
-  const handleExportPreset = async () => {
+  const handleSavePresetAs = async () => {
     if (!formData) return;
     const fileName = prompt(
       "Save Preset As (filename.json):",
@@ -1247,6 +1249,15 @@ export default function Settings({
       await savePresetFile(fileName, formData);
       await refreshPresets();
       setActivePresetFile(fileName);
+    }
+  };
+
+  const handleExportPreset = async () => {
+    if (!formData) return;
+    try {
+      await exportPresetFile(formData, activePresetFile, isMobile, addToast);
+    } catch (e) {
+      addToast("Export failed: " + e, "error");
     }
   };
 
@@ -1917,10 +1928,10 @@ export default function Settings({
                 />
               </label>
               <label
-                className="p-2 bg-gray-800 hover:bg-gray-700 rounded-lg text-gray-400 hover:text-white transition cursor-pointer"
+                className="text-gray-400 hover:text-white transition p-1 cursor-pointer"
                 title={t('importPreset', 'Import Preset')}
               >
-                <Download size={20} />
+                <Download size={16} />
                 <input
                   type="file"
                   accept=".json"
@@ -1929,11 +1940,18 @@ export default function Settings({
                 />
               </label>
               <button
-                onClick={handleExportPreset}
-                className="text-indigo-400 hover:text-indigo-300 transition p-1"
-                title={t('savePreset', 'Save Preset')}
+                onClick={handleSavePresetAs}
+                className="text-gray-400 hover:text-white transition p-1"
+                title={t('savePresetAs', 'Save Preset As')}
               >
                 <Save size={16} />
+              </button>
+              <button
+                onClick={handleExportPreset}
+                className="text-indigo-400 hover:text-indigo-300 transition p-1"
+                title={t('exportPreset', 'Export Preset (.json)')}
+              >
+                <Upload size={16} />
               </button>
             </div>
           </div>
@@ -1980,7 +1998,7 @@ export default function Settings({
           </button>
         </div>
       </aside>      {/*MAIN CONTENT AREA */}
-      <main className="flex-1 overflow-y-auto bg-gray-950 p-4 md:p-8 custom-scrollbar relative md:pt-[calc(2rem+env(safe-area-inset-top))] pb-[env(safe-area-inset-bottom)]">
+      <main className="flex-1 overflow-y-auto overflow-x-hidden bg-gray-950 p-4 md:p-8 custom-scrollbar relative md:pt-[calc(2rem+env(safe-area-inset-top))] pb-[env(safe-area-inset-bottom)]">
         <div className="max-w-4xl mx-auto pb-20">
           <header className="mb-8 pb-4 border-b border-white/5">
             <h2 className="text-3xl font-bold text-white mb-2">
@@ -2028,6 +2046,7 @@ export default function Settings({
                             handleCreatePreset={handleCreatePreset}
                             handleDeletePreset={handleDeletePreset}
                             handleImportPreset={handleImportPreset}
+                            handleSavePresetAs={handleSavePresetAs}
                             handleExportPreset={handleExportPreset}
                             formData={formData}
                             handleFieldChange={handleFieldChange}

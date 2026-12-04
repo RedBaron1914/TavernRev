@@ -20,7 +20,7 @@ import { TextGenTab } from "../settings/TextGenTab";
 import { DEFAULT_CONNECTION_PROFILE } from "../settings/shared";
 import LorebookEditor from "../LorebookEditor";
 import { WorldInfoTab } from "../settings/WorldInfoTab";
-import { useActiveConnectionProfile, useActivePreset } from "../settings/runtime";
+import { exportPresetFile, useActiveConnectionProfile, useActivePreset } from "../settings/runtime";
 import { useTranslation } from 'react-i18next'
 
 type SidebarTab =
@@ -285,7 +285,12 @@ export function Sidebar({
             handleCreatePreset={() => setCurrentView("settings")}
             handleDeletePreset={() => setCurrentView("settings")}
             handleImportPreset={() => setCurrentView("settings")}
-            handleExportPreset={() => setCurrentView("settings")}
+            handleSavePresetAs={() => setCurrentView("settings")}
+            handleExportPreset={() => {
+              if (formData) {
+                void exportPresetFile(formData, activePresetFile, isMobile, addToast);
+              }
+            }}
             formData={formData}
             handleFieldChange={handleFieldChange}
             renderPromptManager={() => (

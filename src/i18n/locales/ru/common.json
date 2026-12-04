@@ -391,11 +391,13 @@
   "promptManagerIsStillAvailableInTheFullSettingsScreen": "Менеджер промптов всё ещё доступен на полном экране настроек.",
   "prompts": "Промпты",
   "searchPromptModules": "Поиск модулей промпта...",
+  "searchRegexScripts": "Поиск regex-скриптов...",
   "filterAll": "Все",
   "filterEnabled": "Включенные",
   "filterDisabled": "Выключенные",
   "showingModulesCount": "Показано: {{shown}} из {{total}}",
   "noMatchingModules": "Модули по запросу «{{query}}» не найдены",
+  "noMatchingRegexScripts": "Скрипты по запросу «{{query}}» не найдены",
   "clearSearch": "Очистить поиск",
   "proposedChangesForField": "Предложенные изменения для {{field}}",
   "pullFromCloud": "Вытянуть из облака",
@@ -766,5 +768,9 @@
   "promptModeJson": "True JSON",
   "promptModeLogs": "Логи потока",
   "noPromptAvailable": "Промпт еще не записан в памяти. Сгенерируйте сообщение или нажмите обновить.",
-  "promptCopied": "Промпт скопирован в буфер обмена"
+  "promptCopied": "Промпт скопирован в буфер обмена",
+  "exportPreset": "Экспортировать пресет (.json)",
+  "savePresetAs": "Сохранить пресет как",
+  "presetExportedToDownloads": "Пресет сохранен в Загрузки!\nПуть: {{savedPath}}",
+  "presetCopiedToClipboard": "Меню отправки недоступно. JSON пресета скопирован в буфер обмена!"
 }

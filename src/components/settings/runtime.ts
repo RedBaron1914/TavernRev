@@ -339,6 +339,74 @@ export const savePresetFile = async (fileName: string, preset: Preset) => {
   });
 };
 
+export const exportPresetFile = async (
+  preset: Preset,
+  activePresetFile: string | null,
+  isMobile: boolean,
+  addToast: (msg: string, type?: "success" | "error" | "info") => void,
+) => {
+  const baseName = (activePresetFile || "Preset.json").replace(/[/\\?%*:|"<>]/g, "_");
+  const filename = baseName.toLowerCase().endsWith(".json") ? baseName : `${baseName}.json`;
+  const json = JSON.stringify(preset, null, 2);
+
+  if (isMobile) {
+    if (
+      navigator.share &&
+      navigator.canShare &&
+      navigator.canShare({
+        files: [new File([json], filename, { type: "application/json" })],
+      })
+    ) {
+      try {
+        const file = new File([json], filename, { type: "application/json" });
+        await navigator.share({
+          files: [file],
+          title: i18next.t("exportPreset", "Export Preset (.json)"),
+          text: filename,
+        });
+        return;
+      } catch (e) {
+        console.warn("Share failed", e);
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(json);
+      addToast(
+        i18next.t("presetCopiedToClipboard", "Share unavailable. Preset JSON copied to clipboard!"),
+        "info",
+      );
+    } catch (e) {
+      addToast("Export failed: " + e, "error");
+    }
+    return;
+  }
+
+  try {
+    const savedPath = await invoke<string>("save_export_file", {
+      filename,
+      content: json,
+    });
+    addToast(
+      i18next.t("presetExportedToDownloads", "Preset saved to Downloads folder!\nPath: {{savedPath}}", { savedPath }),
+      "success",
+    );
+    return;
+  } catch (err) {
+    console.warn("Rust export failed, falling back to Blob", err);
+  }
+
+  const blob = new Blob([json], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+};
+
 export const saveConnectionProfileFile = async (
   fileName: string,
   profile: ConnectionProfile,

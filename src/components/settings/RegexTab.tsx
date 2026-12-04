@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Download, Save, Plus, Trash2, Eye, EyeOff, Folder, ChevronDown, ChevronRight } from "lucide-react";
+import { useMemo, useState } from "react";
+import { Download, Save, Plus, Trash2, Eye, EyeOff, Folder, ChevronDown, ChevronRight, Search, X } from "lucide-react";
 import { RegexScript } from "../../types";
 import { useTranslation } from 'react-i18next';
 
@@ -28,19 +28,60 @@ export function RegexTab({
 }: RegexTabProps) {
   const { t } = useTranslation();
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [searchQuery, setSearchQuery] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "enabled" | "disabled">("all");
 
-  // Group scripts by group_id
-  const groupedScripts = regexScripts.reduce<Record<string, RegexScript[]>>((acc, script) => {
-    if (script.group_id) {
-      if (!acc[script.group_id]) {
-        acc[script.group_id] = [];
-      }
-      acc[script.group_id].push(script);
+  const scriptCounts = useMemo(() => {
+    let enabled = 0;
+    let disabled = 0;
+    for (const s of regexScripts) {
+      if (s.disabled) disabled++;
+      else enabled++;
     }
-    return acc;
-  }, {});
+    return { total: regexScripts.length, enabled, disabled };
+  }, [regexScripts]);
 
-  const ungroupedScripts = regexScripts.filter((s) => !s.group_id);
+  const isFiltered = searchQuery.trim() !== "" || statusFilter !== "all";
+
+  const filteredScripts = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    return regexScripts.filter((s) => {
+      if (statusFilter === "enabled" && s.disabled) return false;
+      if (statusFilter === "disabled" && !s.disabled) return false;
+
+      if (!query) return true;
+      const name = (s.script_name || "").toLowerCase();
+      const pattern = (s.regex || "").toLowerCase();
+      const replacement = (s.replacement || "").toLowerCase();
+      const groupName = s.group_id ? s.group_id.split("::")[0].toLowerCase() : "";
+      return (
+        name.includes(query) ||
+        pattern.includes(query) ||
+        replacement.includes(query) ||
+        groupName.includes(query)
+      );
+    });
+  }, [regexScripts, searchQuery, statusFilter]);
+
+  // Group filtered scripts by group_id
+  const groupedScripts = useMemo(
+    () =>
+      filteredScripts.reduce<Record<string, RegexScript[]>>((acc, script) => {
+        if (script.group_id) {
+          if (!acc[script.group_id]) {
+            acc[script.group_id] = [];
+          }
+          acc[script.group_id].push(script);
+        }
+        return acc;
+      }, {}),
+    [filteredScripts],
+  );
+
+  const ungroupedScripts = useMemo(
+    () => filteredScripts.filter((s) => !s.group_id),
+    [filteredScripts],
+  );
 
   const toggleGroupCollapse = (groupId: string) => {
     setCollapsedGroups((prev) => ({
@@ -52,14 +93,14 @@ export function RegexTab({
   const renderScriptItem = (script: RegexScript) => (
     <div
       key={script.id}
-      className={`bg-gray-900 border border-white/5 rounded-xl p-4 flex items-center justify-between group/item hover:border-white/10 transition cursor-pointer ${
+      className={`bg-gray-900 border border-white/5 rounded-xl p-4 flex items-center justify-between gap-3 group/item hover:border-white/10 transition cursor-pointer ${
         script.disabled ? "opacity-50 grayscale" : ""
       }`}
       onClick={() => setEditingScript(script)}
     >
       <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-3 mb-1">
-          <h3 className="font-bold text-gray-200">{script.script_name}</h3>
+        <div className="flex items-center gap-2 flex-wrap mb-1">
+          <h3 className="font-bold text-gray-200 truncate">{script.script_name}</h3>
           <span
             className={`text-[10px] uppercase font-bold px-2 py-0.5 rounded ${
               script.placement === "both"
@@ -84,7 +125,7 @@ export function RegexTab({
         </div>
         <code className="text-xs text-gray-500 font-mono block truncate">{script.regex}</code>
       </div>
-      <div className="flex gap-2 md:opacity-0 group-hover/item:opacity-100 transition-opacity">
+      <div className="flex gap-2 shrink-0 md:opacity-0 group-hover/item:opacity-100 transition-opacity">
         <button
           onClick={(e) => {
             e.stopPropagation();
@@ -110,14 +151,14 @@ export function RegexTab({
 
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div className="flex justify-between items-center">
+      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
         <div>
           <h3 className="text-lg font-bold text-white">{t("regexScripts", "Regex Scripts")}</h3>
           <p className="text-gray-400 text-sm">
             {t("automateActionsAndReplacementsUsingRegularExpressions", "Automate actions and replacements using Regular Expressions.")}
           </p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <label className="bg-gray-800 hover:bg-gray-700 text-gray-400 hover:text-white px-3 py-2 rounded-lg text-sm font-medium flex items-center gap-2 transition cursor-pointer">
             <Download size={16} />
             {t("importRegex", "Import Regex")}
@@ -138,11 +179,93 @@ export function RegexTab({
         </div>
       </div>
 
+      {/* Search & Filter Controls */}
+      <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between">
+        <div className="relative flex-1">
+          <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500 pointer-events-none" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={t("searchRegexScripts", "Search regex scripts...")}
+            className="w-full pl-9 pr-8 py-2 bg-gray-900/60 border border-white/10 rounded-xl text-sm text-white placeholder-gray-500 focus:outline-none focus:border-indigo-500/60 transition"
+          />
+          {searchQuery && (
+            <button
+              onClick={() => setSearchQuery("")}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-500 hover:text-white transition p-0.5"
+              title={t("clearSearch", "Clear search")}
+            >
+              <X size={14} />
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0 bg-gray-900/40 p-1 rounded-xl border border-white/5 overflow-x-auto">
+          <button
+            onClick={() => setStatusFilter("all")}
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 shrink-0 ${
+              statusFilter === "all"
+                ? "bg-indigo-600 text-white shadow-sm"
+                : "text-gray-400 hover:text-white hover:bg-white/5"
+            }`}
+          >
+            <span>{t("filterAll", "All")}</span>
+            <span className="text-[10px] opacity-70 font-mono">({scriptCounts.total})</span>
+          </button>
+          <button
+            onClick={() => setStatusFilter("enabled")}
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 shrink-0 ${
+              statusFilter === "enabled"
+                ? "bg-emerald-600 text-white shadow-sm"
+                : "text-gray-400 hover:text-white hover:bg-white/5"
+            }`}
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+            <span>{t("filterEnabled", "Enabled")}</span>
+            <span className="text-[10px] opacity-70 font-mono">({scriptCounts.enabled})</span>
+          </button>
+          <button
+            onClick={() => setStatusFilter("disabled")}
+            className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition flex items-center gap-1.5 shrink-0 ${
+              statusFilter === "disabled"
+                ? "bg-gray-700 text-white shadow-sm"
+                : "text-gray-400 hover:text-white hover:bg-white/5"
+            }`}
+          >
+            <span className="w-1.5 h-1.5 rounded-full bg-gray-400" />
+            <span>{t("filterDisabled", "Disabled")}</span>
+            <span className="text-[10px] opacity-70 font-mono">({scriptCounts.disabled})</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Counter summary when filtered */}
+      {isFiltered && (
+        <div className="flex items-center justify-between text-xs text-gray-400 px-1">
+          <span>
+            {t("showingModulesCount", "Showing {{shown}} of {{total}}", {
+              shown: filteredScripts.length,
+              total: scriptCounts.total,
+            })}
+          </span>
+          <button
+            onClick={() => {
+              setSearchQuery("");
+              setStatusFilter("all");
+            }}
+            className="text-xs text-indigo-400 hover:text-indigo-300 transition"
+          >
+            {t("clearSearch", "Clear search")}
+          </button>
+        </div>
+      )}
+
       <div className="space-y-4">
         {/* Render Grouped Scripts */}
         {Object.entries(groupedScripts).map(([groupId, scripts]) => {
           const groupName = groupId.split("::")[0];
-          const isCollapsed = collapsedGroups[groupId] !== false; // Collapse by default
+          const isCollapsed = isFiltered ? false : collapsedGroups[groupId] !== false; // Auto-expand while searching/filtering
           const isGroupDisabled = scripts.every((s) => s.disabled);
           const enabledCount = scripts.filter((s) => !s.disabled).length;
 
@@ -164,7 +287,7 @@ export function RegexTab({
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                <div className="flex items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
                   <button
                     onClick={() => handleToggleGroupStatus(groupId, !isGroupDisabled)}
                     className={`p-2 rounded-lg transition text-xs font-medium flex items-center gap-2 ${
@@ -202,6 +325,26 @@ export function RegexTab({
         {regexScripts.length === 0 && (
           <div className="text-center py-12 text-gray-600 italic border border-dashed border-white/10 rounded-xl">
             {t("noRegexScriptsCreated", "No regex scripts created.")}
+          </div>
+        )}
+
+        {regexScripts.length > 0 && filteredScripts.length === 0 && (
+          <div className="text-center py-12 text-gray-500 border border-dashed border-gray-800 rounded-2xl flex flex-col items-center gap-2">
+            <Search size={24} className="text-gray-600 mb-1" />
+            <p className="text-sm">
+              {searchQuery
+                ? t("noMatchingRegexScripts", 'No regex scripts match "{{query}}"', { query: searchQuery })
+                : t("noRegexScriptsCreated", "No regex scripts created.")}
+            </p>
+            <button
+              onClick={() => {
+                setSearchQuery("");
+                setStatusFilter("all");
+              }}
+              className="text-xs text-indigo-400 hover:text-indigo-300 transition underline mt-1"
+            >
+              {t("clearSearch", "Clear search")}
+            </button>
           </div>
         )}
       </div>

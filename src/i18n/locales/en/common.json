@@ -392,11 +392,13 @@
   "promptManagerIsStillAvailableInTheFullSettingsScreen": "Prompt manager is still available in the full Settings screen.",
   "prompts": "Prompts",
   "searchPromptModules": "Search prompt modules...",
+  "searchRegexScripts": "Search regex scripts...",
   "filterAll": "All",
   "filterEnabled": "Enabled",
   "filterDisabled": "Disabled",
   "showingModulesCount": "Showing {{shown}} of {{total}}",
   "noMatchingModules": "No modules match \"{{query}}\"",
+  "noMatchingRegexScripts": "No regex scripts match \"{{query}}\"",
   "clearSearch": "Clear search",
   "proposedChangesForField": "Proposed Changes for {{field}}",
   "pullFromCloud": "Pull from Cloud",
@@ -742,5 +744,9 @@
   "promptModeJson": "True JSON",
   "promptModeLogs": "Stream Logs",
   "noPromptAvailable": "No prompt recorded in memory yet. Generate a message first or click refresh.",
-  "promptCopied": "Prompt copied to clipboard"
+  "promptCopied": "Prompt copied to clipboard",
+  "exportPreset": "Export Preset (.json)",
+  "savePresetAs": "Save Preset As",
+  "presetExportedToDownloads": "Preset saved to Downloads folder!\nPath: {{savedPath}}",
+  "presetCopiedToClipboard": "Share unavailable. Preset JSON copied to clipboard!"
 }

@@ -146,7 +146,7 @@ export const DebugConsole = ({
   ];
 
   return (
-    <div className="fixed inset-0 bg-black/95 z-[9999] flex flex-col font-mono text-xs text-white p-4 animate-in fade-in duration-200">
+    <div className="fixed inset-0 bg-black/95 z-[9999] flex flex-col font-mono text-xs text-white p-4 animate-in fade-in duration-200 select-none">
       <div className="flex justify-between items-center border-b border-gray-700 pb-2 mb-4 bg-black/50 p-2 rounded shrink-0">
         <h3 className="font-bold text-base text-green-400 flex items-center gap-2">
           <span className="w-3 h-3 rounded-full bg-green-500 animate-pulse" />
@@ -271,13 +271,16 @@ export const DebugConsole = ({
 
       {/* Main Content Area */}
       {filter === 'ai' && promptMode !== 'logs' ? (
-        <div className="flex-1 overflow-y-auto custom-scrollbar border border-white/5 rounded-xl bg-black/40 p-4 font-mono select-text">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar border border-white/5 rounded-xl bg-black/40 font-mono select-none">
           {currentPromptContent ? (
-            <pre className="whitespace-pre-wrap break-words text-xs text-gray-200 leading-relaxed font-mono selection:bg-indigo-600/50">
+            <pre
+              className="p-4 min-h-full whitespace-pre-wrap break-words text-xs text-gray-200 leading-relaxed font-mono select-text selection:bg-indigo-600/50 cursor-text"
+              style={{ userSelect: 'text', WebkitUserSelect: 'text' }}
+            >
               {currentPromptContent}
             </pre>
           ) : (
-            <div className="text-gray-500 italic text-center py-16 flex flex-col items-center gap-3">
+            <div className="text-gray-500 italic text-center py-16 px-4 flex flex-col items-center gap-3 select-none">
               <Brain size={36} className="opacity-30" />
               <span className="max-w-md">
                 {t('noPromptAvailable', 'No prompt recorded in memory yet. Generate a message first or click refresh.')}
@@ -295,10 +298,10 @@ export const DebugConsole = ({
       ) : (
         <div
           ref={scrollRef}
-          className="flex-1 overflow-y-auto space-y-1 select-text p-2 custom-scrollbar border border-white/5 rounded-xl bg-black/30"
+          className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-2 custom-scrollbar border border-white/5 rounded-xl bg-black/30 select-none"
         >
           {hiddenCount > 0 && (
-            <div className="text-center py-1">
+            <div className="text-center py-1 select-none">
               <button
                 onClick={() => setDisplayLimit((prev) => prev + 60)}
                 className="text-[11px] text-cyan-400 hover:text-cyan-300 bg-cyan-950/40 border border-cyan-800/40 rounded-lg px-3 py-1 transition"
@@ -308,40 +311,45 @@ export const DebugConsole = ({
             </div>
           )}
           {visibleLogs.length === 0 && (
-            <div className="text-gray-600 italic text-center mt-10">
+            <div className="text-gray-600 italic text-center mt-10 select-none">
               {t('noLogsFoundForThisFilter', 'No logs found for this filter...')}
             </div>
           )}
-          {visibleLogs.map((log, i) => (
-            <div
-              key={i}
-              className={`break-words whitespace-pre-wrap border-b border-white/5 pb-1 mb-1 ` + (
-                log.level === 'error'
-                  ? 'text-red-400 bg-red-900/10 p-1 rounded'
-                  : log.level === 'warn'
-                  ? 'text-yellow-400'
-                  : 'text-gray-300'
-              )}
-            >
-              <span className="text-gray-500 opacity-50 select-none text-[9px]">
-                {t('timestamp', '[{{timestamp}}]', { timestamp: log.timestamp })}
-              </span>{' '}
-              <span
-                className={`font-bold text-[9px] uppercase px-1 rounded mr-1 ` + (
-                  log.category === 'ai'
-                    ? 'bg-emerald-900/30 text-emerald-400'
-                    : log.category === 'database'
-                    ? 'bg-amber-900/30 text-amber-400'
-                    : log.category === 'error'
-                    ? 'bg-red-900/30 text-red-400'
-                    : 'bg-blue-900/30 text-blue-400'
+          <div
+            className="space-y-1 select-text"
+            style={{ userSelect: 'text', WebkitUserSelect: 'text' }}
+          >
+            {visibleLogs.map((log, i) => (
+              <div
+                key={i}
+                className={`break-words whitespace-pre-wrap border-b border-white/5 pb-1 mb-1 ` + (
+                  log.level === 'error'
+                    ? 'text-red-400 bg-red-900/10 p-1 rounded'
+                    : log.level === 'warn'
+                    ? 'text-yellow-400'
+                    : 'text-gray-300'
                 )}
               >
-                {log.category}
-              </span>{' '}
-              {log.message}
-            </div>
-          ))}
+                <span className="text-gray-500 opacity-50 select-none text-[9px]">
+                  {t('timestamp', '[{{timestamp}}]', { timestamp: log.timestamp })}
+                </span>{' '}
+                <span
+                  className={`font-bold text-[9px] uppercase px-1 rounded mr-1 select-none ` + (
+                    log.category === 'ai'
+                      ? 'bg-emerald-900/30 text-emerald-400'
+                      : log.category === 'database'
+                      ? 'bg-amber-900/30 text-amber-400'
+                      : log.category === 'error'
+                      ? 'bg-red-900/30 text-red-400'
+                      : 'bg-blue-900/30 text-blue-400'
+                  )}
+                >
+                  {log.category}
+                </span>{' '}
+                {log.message}
+              </div>
+            ))}
+          </div>
         </div>
       )}
     </div>
