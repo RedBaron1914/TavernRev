@@ -6,7 +6,7 @@ use std::path::Path;
 use base64::{Engine as _, engine::general_purpose};
 use crate::database::{DbState, Character};
 use crate::database;
-use crate::prompt_engine::{self, CharacterData, assemble_prompt, WISettings};
+use crate::prompt_engine::{self, CharacterData, assemble_prompt_with_traces, WISettings};
 use crate::{api_client, transformers, script_engine, vector_memory};
 use crate::{LastPrompt, commands::get_connections_dir, commands::get_presets_dir};
 
@@ -232,7 +232,7 @@ pub async fn prepare_prompt(
     db_state: &tauri::State<'_, DbState>,
     janitor_session_token: Option<String>,
     janitor_user_id: Option<String>,
-) -> Result<(Vec<api_client::OpenAIMessage>, script_engine::Evaluator, String, String), String> {
+) -> Result<(Vec<api_client::OpenAIMessage>, script_engine::Evaluator, String, String, Vec<api_client::PromptModuleTrace>), String> {
     let regex_scripts = {
         let conn = db_state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         database::get_regex_scripts(&conn).unwrap_or_default()
@@ -556,7 +556,7 @@ pub async fn prepare_prompt(
         }
     } else { 0 };
 
-    let (mut messages, updated_vars, trimmed_db_ids) = assemble_prompt(ctx.preset.prompts.clone(), msgs, char_data, &ctx.user_name, &ctx.user_desc, lore_entries, wi_settings, &mut evaluator, budget, ctx.preset.new_example_chat_prompt.clone()).await;
+    let (mut messages, updated_vars, trimmed_db_ids, module_traces) = assemble_prompt_with_traces(ctx.preset.prompts.clone(), msgs, char_data, &ctx.user_name, &ctx.user_desc, lore_entries, wi_settings, &mut evaluator, budget, ctx.preset.new_example_chat_prompt.clone()).await;
 
     ctx.trimmed_db_ids = trimmed_db_ids;
 
@@ -715,7 +715,7 @@ pub async fn prepare_prompt(
         }
     }).collect::<Vec<_>>().join("\n\n");
 
-    Ok((final_messages, evaluator, prepared_prompt, actual_prompt))
+    Ok((final_messages, evaluator, prepared_prompt, actual_prompt, module_traces))
 }
 
 pub async fn execute_api_loop(
@@ -727,6 +727,7 @@ pub async fn execute_api_loop(
     target_msg_id: Option<i64>,
     prepared_prompt: String,
     actual_prompt: String,
+    module_traces: Vec<api_client::PromptModuleTrace>,
 ) -> Result<(String, Vec<String>), String> {
     let mut response_text = String::new();
     let mut generated_images = Vec::new();
@@ -755,6 +756,7 @@ pub async fn execute_api_loop(
             if let Ok(mut lock) = state.0.lock() {
                 lock.prepared_prompt = prepared_prompt.clone();
                 lock.actual_prompt = actual_prompt.clone();
+                lock.module_traces = module_traces.clone();
             }
         }
         let _ = app_handle.emit("backend-log", prompt_log);

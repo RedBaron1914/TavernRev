@@ -388,6 +388,11 @@ function App() {
   const [contentScale, setContentScale] = useState(() => parseFloat(localStorage.getItem("ui_content_scale") || "1.0"));
   const [chatStyle, setChatStyle] = useState<"bubbles" | "document">(() => (localStorage.getItem("ui_chat_style") as "bubbles" | "document") || "bubbles");
   const [activeMessageId, setActiveMessageId] = useState<number | null>(null);
+  const [targetPromptModule, setTargetPromptModule] = useState<{
+    identifier: string;
+    name?: string;
+    ts: number;
+  } | null>(null);
   
   const [attachedImages, setAttachedImages] = useState<string[]>([]);
   const [quickReplies, setQuickReplies] = useState<QuickReply[]>([]);
@@ -2027,6 +2032,19 @@ const refreshCharacters = async () => {
         }
     });
 
+    const unlistenNavigateModule = listen<{ identifier: string; name?: string; ts?: number }>(
+      "navigate-to-prompt-module",
+      (event) => {
+        if (!event.payload?.identifier) return;
+        setTargetPromptModule({
+          identifier: event.payload.identifier,
+          name: event.payload.name,
+          ts: event.payload.ts || Date.now(),
+        });
+        setCurrentView("settings");
+      }
+    );
+
     return () => {
       unlistenBackendLog.then((f) => f());
       unlistenSpeaker.then((f) => f());
@@ -2042,6 +2060,7 @@ const refreshCharacters = async () => {
       unlistenImgCompleted.then((f) => f());
       unlistenImgReset.then((f) => f());
       unlistenImgFailed.then((f) => f());
+      unlistenNavigateModule.then((f) => f());
     };
   }, [fetchMessages]);
 
@@ -2163,6 +2182,8 @@ const refreshCharacters = async () => {
           setRetryTriggers={setRetryTriggers}
           retryDelay={retryDelay}
           setRetryDelay={setRetryDelay}
+          targetPromptModule={targetPromptModule}
+          onClearTargetPromptModule={() => setTargetPromptModule(null)}
         />
         </div>
         <ToastContainer toasts={toasts} onClose={removeToast} />

@@ -51,7 +51,7 @@ import { ExtensionsTab } from "./components/settings/ExtensionsTab";
 import { ImageGenerationTab } from "./components/settings/ImageGenerationTab";
 import { AboutTab } from "./components/settings/AboutTab";
 import { Image as ImageIcon } from "lucide-react";
-import { DebugConsole } from "./components/DebugConsole";
+import { DebugConsole, NavigateToModulePayload } from "./components/DebugConsole";
 import {
   DEFAULT_PRESET_VALUES,
   coerceConnectionFieldValue,
@@ -422,17 +422,38 @@ const PromptModuleItem = React.memo(({
   onDelete,
   onToggle,
   isAllExpanded,
+  highlightTs,
 }: any) => {
   const { t } = useTranslation()
   const [isExpanded, setIsExpanded] = useState(false);
+  const itemRef = React.useRef<HTMLDivElement>(null);
 
   // Sync with global "Expand All" state if it changes
   useEffect(() => {
     if (isAllExpanded !== null) setIsExpanded(isAllExpanded);
   }, [isAllExpanded]);
 
+  // Auto-expand and scroll into view when navigated to from System Console
+  useEffect(() => {
+    if (highlightTs) {
+      setIsExpanded(true);
+      const timer = setTimeout(() => {
+        itemRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 60);
+      return () => clearTimeout(timer);
+    }
+  }, [highlightTs]);
+
   return (
-    <div className="bg-gray-900/40 border border-white/5 rounded-xl overflow-hidden hover:border-white/10 transition group">
+    <div
+      ref={itemRef}
+      data-prompt-module-id={module.identifier}
+      className={`border rounded-xl overflow-hidden transition-all duration-300 group ${
+        highlightTs
+          ? "bg-indigo-950/35 border-indigo-400 ring-2 ring-indigo-500/80 shadow-lg shadow-indigo-500/20"
+          : "bg-gray-900/40 border-white/5 hover:border-white/10"
+      }`}
+    >
       <div
         className="flex items-center gap-2 p-1.5 md:p-2.5 cursor-pointer select-none bg-gray-800/20 hover:bg-gray-800/40 transition"
         onClick={() => setIsExpanded(!isExpanded)}
@@ -676,6 +697,8 @@ type SettingsProps = {
   retryDelay: number;
   setRetryDelay: (v: number) => void;
   markDataChanged: () => void;
+  targetPromptModule?: NavigateToModulePayload | null;
+  onClearTargetPromptModule?: () => void;
 };
 
 const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
@@ -752,6 +775,8 @@ export default function Settings({
   retryDelay,
   setRetryDelay,
   markDataChanged,
+  targetPromptModule,
+  onClearTargetPromptModule,
 }: SettingsProps) {
   const { t } = useTranslation()
   const [activeTab, setActiveTab] = useState("connection");
@@ -931,6 +956,42 @@ export default function Settings({
   const [allExpanded, setAllExpanded] = useState<boolean | null>(null);
   const [promptSearchQuery, setPromptSearchQuery] = useState("");
   const [promptStatusFilter, setPromptStatusFilter] = useState<"all" | "enabled" | "disabled">("all");
+  const [highlightedModule, setHighlightedModule] = useState<{ identifier: string; ts: number } | null>(null);
+
+  const handleNavigateToModule = useCallback(
+    (req: NavigateToModulePayload) => {
+      setShowConsole(false);
+      setActiveTab("textgen");
+      setPromptSearchQuery("");
+      setPromptStatusFilter("all");
+
+      if (!formData?.prompts) return;
+      const found = formData.prompts.find((p) => p.identifier === req.identifier);
+      if (found) {
+        setHighlightedModule({ identifier: req.identifier, ts: req.ts });
+      } else {
+        addToast(
+          t('moduleNotFoundInPreset', 'Module "{{name}}" was not found in the active preset.', {
+            name: req.name || req.identifier,
+          }),
+          "info",
+        );
+      }
+    },
+    [formData?.prompts, addToast, t],
+  );
+
+  useEffect(() => {
+    if (!targetPromptModule || !formData?.prompts) return;
+    handleNavigateToModule(targetPromptModule);
+    onClearTargetPromptModule?.();
+  }, [targetPromptModule, formData?.prompts, handleNavigateToModule, onClearTargetPromptModule]);
+
+  useEffect(() => {
+    if (!highlightedModule) return;
+    const timer = setTimeout(() => setHighlightedModule(null), 3500);
+    return () => clearTimeout(timer);
+  }, [highlightedModule]);
 
   const promptCounts = useMemo(() => {
     const list = formData?.prompts || [];
@@ -1617,6 +1678,7 @@ export default function Settings({
               onDelete={handleDeleteModule}
               onToggle={handleToggleModule}
               isAllExpanded={allExpanded}
+              highlightTs={highlightedModule?.identifier === m.identifier ? highlightedModule.ts : undefined}
             />
           ))}
 
@@ -1994,7 +2056,7 @@ export default function Settings({
             className="w-full py-2 px-3 rounded-xl bg-white/[0.02] hover:bg-white/5 border border-white/5 hover:border-white/10 text-[11px] text-gray-400 hover:text-white transition flex items-center justify-center gap-1.5 cursor-pointer group"
           >
             <Info size={13} className="text-indigo-400 group-hover:scale-110 transition-transform" />
-            <span className="font-medium">TavernRev v1.6.5</span>
+            <span className="font-medium">TavernRev v1.6.6</span>
           </button>
         </div>
       </aside>      {/*MAIN CONTENT AREA */}
@@ -2396,7 +2458,12 @@ export default function Settings({
         </div>
       </main>
       
-      {showConsole && <DebugConsole onClose={() => setShowConsole(false)} />}
+      {showConsole && (
+        <DebugConsole
+          onClose={() => setShowConsole(false)}
+          onNavigateToModule={handleNavigateToModule}
+        />
+      )}
     </div>
   );
 }

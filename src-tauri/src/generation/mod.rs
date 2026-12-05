@@ -37,13 +37,13 @@ async fn perform_generation(
     )?;
     
     // 2. Prompt Assembly
-    let (final_messages, evaluator, prepared_prompt, actual_prompt) = pipeline::prepare_prompt(
+    let (final_messages, evaluator, prepared_prompt, actual_prompt, module_traces) = pipeline::prepare_prompt(
         &mut ctx, &app_handle, &db_state, janitor_session_token, janitor_user_id
     ).await?;
     
     // 3. API Execution Loop
     let (raw_ai_text, generated_images) = pipeline::execute_api_loop(
-        final_messages, &ctx, &app_handle, abort_token, gen_id, target_msg_id, prepared_prompt, actual_prompt
+        final_messages, &ctx, &app_handle, abort_token, gen_id, target_msg_id, prepared_prompt, actual_prompt, module_traces
     ).await?;
     
     // 4. Post Processing

@@ -497,8 +497,8 @@
   "tavern": "Tavern",
   "tavernrevCharacterExportFilename": "TavernRev Character Export: {{filename}}",
   "tavernrevChatExportFilename": "TavernRev Chat Export: {{filename}}",
-  "tavernrevVersion": "TavernRev v1.6.5",
-  "splashVersion": "TavernRev v1.6.5!",
+  "tavernrevVersion": "TavernRev v1.6.6",
+  "splashVersion": "TavernRev v1.6.6!",
   "testInitializeModel": "Test / Initialize Model",
   "testLoreLogic": "Test Lore Logic",
   "testMacros": "Test Macros",
@@ -748,5 +748,8 @@
   "exportPreset": "Export Preset (.json)",
   "savePresetAs": "Save Preset As",
   "presetExportedToDownloads": "Preset saved to Downloads folder!\nPath: {{savedPath}}",
-  "presetCopiedToClipboard": "Share unavailable. Preset JSON copied to clipboard!"
+  "presetCopiedToClipboard": "Share unavailable. Preset JSON copied to clipboard!",
+  "goToModule": "Go to module",
+  "searchInConsole": "Search in text...",
+  "moduleNotFoundInPreset": "Module \"{{name}}\" was not found in the active preset."
 }

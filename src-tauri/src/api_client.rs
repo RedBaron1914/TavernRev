@@ -626,10 +626,28 @@ pub struct OpenAIFunctionCall {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct PromptModuleTrace {
+    pub identifier: String,
+    pub name: String,
+    pub role: String,
+    pub injection_order: i64,
+    pub injection_depth: i64,
+    pub injection_position: i64,
+    pub rendered_content: String,
+    pub token_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via_anchor: Option<String>,
+    #[serde(default)]
+    pub exclude_from_visual_compression: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
 pub struct PromptDebugInfo {
     pub prepared_prompt: String,
     pub actual_prompt: String,
     pub true_json: String,
+    #[serde(default)]
+    pub module_traces: Vec<PromptModuleTrace>,
 }
 
 #[derive(Serialize, Debug, Clone)]

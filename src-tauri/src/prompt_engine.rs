@@ -6,6 +6,7 @@ use rand::seq::SliceRandom;
 use chrono::Local;
 use handlebars::{Handlebars, Helper, Context, RenderContext, Output, HelperResult};
 use tiktoken_rs::cl100k_base;
+use crate::api_client::PromptModuleTrace;
 use crate::script_engine::{Evaluator};
 
 // --- DATA STRUCTURES ---
@@ -321,7 +322,7 @@ async fn process_text(
 // --- PROMPT ASSEMBLY ---
 
 pub async fn assemble_prompt(
-    modules: Vec<PromptModule>, 
+    modules: Vec<PromptModule>,
     history: Vec<Message>,
     char_data: CharacterData,
     user_name: &str,
@@ -332,8 +333,27 @@ pub async fn assemble_prompt(
     token_budget: usize,
     new_example_chat_prompt: String
 ) -> (Vec<Message>, HashMap<String, String>, Vec<i64>) {
+    let (final_prompt, vars, trimmed, _) = assemble_prompt_with_traces(
+        modules, history, char_data, user_name, user_description, lore_entries, wi_settings, evaluator, token_budget, new_example_chat_prompt
+    ).await;
+    (final_prompt, vars, trimmed)
+}
+
+pub async fn assemble_prompt_with_traces(
+    modules: Vec<PromptModule>, 
+    history: Vec<Message>,
+    char_data: CharacterData,
+    user_name: &str,
+    user_description: &str,
+    lore_entries: Vec<ScanEntry>,
+    wi_settings: WISettings,
+    evaluator: &mut Evaluator,
+    token_budget: usize,
+    new_example_chat_prompt: String
+) -> (Vec<Message>, HashMap<String, String>, Vec<i64>, Vec<PromptModuleTrace>) {
     let bpe = cl100k_base().unwrap();
     let count_tokens = |text: &str| bpe.encode_with_special_tokens(text).len();
+    let mut module_traces: Vec<PromptModuleTrace> = Vec::new();
 
     // 0. Clean history of thinking tags
     let history: Vec<Message> = history.into_iter().map(|mut m| {
@@ -401,10 +421,44 @@ pub async fn assemble_prompt(
 
         if is_extension && has_anchor_before && module.injection_order <= main_order {
             let processed = process_text(evaluator, &module.content, &ctx_map).await;
-            if !processed.is_empty() { anchor_before_text.push_str(&processed); anchor_before_text.push('\n'); }
+            if !processed.is_empty() {
+                if !processed.trim().is_empty() {
+                    module_traces.push(PromptModuleTrace {
+                        identifier: module.identifier.clone(),
+                        name: module.name.clone(),
+                        role: module.role.clone(),
+                        injection_order: module.injection_order,
+                        injection_depth: module.injection_depth,
+                        injection_position: module.injection_position,
+                        token_count: count_tokens(&processed),
+                        rendered_content: processed.trim().to_string(),
+                        via_anchor: Some("anchorBefore".to_string()),
+                        exclude_from_visual_compression: module.exclude_from_visual_compression,
+                    });
+                }
+                anchor_before_text.push_str(&processed);
+                anchor_before_text.push('\n');
+            }
         } else if is_extension && has_anchor_after && module.injection_order > main_order {
             let processed = process_text(evaluator, &module.content, &ctx_map).await;
-            if !processed.is_empty() { anchor_after_text.push_str(&processed); anchor_after_text.push('\n'); }
+            if !processed.is_empty() {
+                if !processed.trim().is_empty() {
+                    module_traces.push(PromptModuleTrace {
+                        identifier: module.identifier.clone(),
+                        name: module.name.clone(),
+                        role: module.role.clone(),
+                        injection_order: module.injection_order,
+                        injection_depth: module.injection_depth,
+                        injection_position: module.injection_position,
+                        token_count: count_tokens(&processed),
+                        rendered_content: processed.trim().to_string(),
+                        via_anchor: Some("anchorAfter".to_string()),
+                        exclude_from_visual_compression: module.exclude_from_visual_compression,
+                    });
+                }
+                anchor_after_text.push_str(&processed);
+                anchor_after_text.push('\n');
+            }
         } else {
             final_relative_modules.push(module);
         }
@@ -486,6 +540,18 @@ pub async fn assemble_prompt(
         let depth = module.injection_depth as usize;
         let processed = process_text(evaluator, &module.content, &ctx_map).await;
         if processed.trim().is_empty() { continue; }
+        module_traces.push(PromptModuleTrace {
+            identifier: module.identifier.clone(),
+            name: module.name.clone(),
+            role: module.role.clone(),
+            injection_order: module.injection_order,
+            injection_depth: module.injection_depth,
+            injection_position: module.injection_position,
+            token_count: count_tokens(&processed),
+            rendered_content: processed.trim().to_string(),
+            via_anchor: None,
+            exclude_from_visual_compression: module.exclude_from_visual_compression,
+        });
         let msg = Message {
             role: module.role.clone(),
             content: processed,
@@ -612,7 +678,23 @@ pub async fn assemble_prompt(
                 if !processed.trim().is_empty() { msgs.push(Message { role: module.role.clone(), content: processed, name: None, images: None, db_id: None, exclude_from_visual_compression: excl }); }
             }
         }
-        if !msgs.is_empty() { parts.push((module.injection_order, msgs)); }
+        if !msgs.is_empty() {
+            for emitted in &msgs {
+                module_traces.push(PromptModuleTrace {
+                    identifier: module.identifier.clone(),
+                    name: module.name.clone(),
+                    role: module.role.clone(),
+                    injection_order: module.injection_order,
+                    injection_depth: module.injection_depth,
+                    injection_position: module.injection_position,
+                    token_count: count_tokens(&emitted.content),
+                    rendered_content: emitted.content.trim().to_string(),
+                    via_anchor: None,
+                    exclude_from_visual_compression: module.exclude_from_visual_compression,
+                });
+            }
+            parts.push((module.injection_order, msgs));
+        }
     }
 
     // Fallbacks
@@ -683,7 +765,7 @@ pub async fn assemble_prompt(
     parts.sort_by_key(|k| k.0);
     let final_prompt: Vec<Message> = parts.into_iter().flat_map(|(_, msgs)| msgs).collect();
     
-    (final_prompt, evaluator.get_vars(), trimmed_db_ids)
+    (final_prompt, evaluator.get_vars(), trimmed_db_ids, module_traces)
 }
 
 #[cfg(test)]
@@ -837,5 +919,82 @@ mod tests {
         let (msgs, _, _) = assemble_prompt(modules, vec![], char_data, "User", "", vec![], wi, &mut eval, 1000, String::new()).await;
         assert_eq!(msgs.len(), 1);
         assert_eq!(msgs[0].content, "Quest Complete!");
+    }
+
+    #[tokio::test]
+    async fn test_assemble_prompt_module_traces() {
+        let modules = vec![
+            PromptModule {
+                identifier: "main".to_string(),
+                name: "Main System".to_string(),
+                content: "Header\n{{anchorBefore}}\nFooter".to_string(),
+                role: "system".to_string(),
+                enabled: true,
+                injection_order: 10,
+                injection_depth: 0,
+                injection_position: 0,
+                system_prompt: true,
+                marker: None,
+                forbid_overrides: false,
+                injection_trigger: vec![],
+                exclude_from_visual_compression: false,
+            },
+            PromptModule {
+                identifier: "ext_anchor".to_string(),
+                name: "Anchored Helper".to_string(),
+                content: "Anchored instruction for {{char}}".to_string(),
+                role: "system".to_string(),
+                enabled: true,
+                injection_order: 5,
+                injection_depth: 0,
+                injection_position: 0,
+                system_prompt: false,
+                marker: None,
+                forbid_overrides: false,
+                injection_trigger: vec![],
+                exclude_from_visual_compression: true,
+            },
+            PromptModule {
+                identifier: "in_chat_nudge".to_string(),
+                name: "In-Chat Reminder".to_string(),
+                content: "Stay in character.".to_string(),
+                role: "system".to_string(),
+                enabled: true,
+                injection_order: 1,
+                injection_depth: 0,
+                injection_position: 1,
+                system_prompt: false,
+                marker: None,
+                forbid_overrides: false,
+                injection_trigger: vec![],
+                exclude_from_visual_compression: false,
+            },
+        ];
+
+        let mut char_data = CharacterData::default();
+        char_data.name = "Char".to_string();
+        let mut eval = setup_eval().await;
+        let wi = WISettings {
+            depth: 0, recursive: false, case_sensitive: false, match_whole_words: false,
+            max_recursion: 0, token_budget: 1000, include_names: false, insertion_strategy: "char_first".to_string(),
+        };
+
+        let (_msgs, _, _, traces) = assemble_prompt_with_traces(
+            modules, vec![], char_data, "User", "", vec![], wi, &mut eval, 1000, String::new()
+        ).await;
+
+        assert_eq!(traces.len(), 3);
+        let anchor_trace = traces.iter().find(|t| t.identifier == "ext_anchor").expect("ext_anchor trace");
+        assert_eq!(anchor_trace.rendered_content, "Anchored instruction for Char");
+        assert_eq!(anchor_trace.via_anchor.as_deref(), Some("anchorBefore"));
+        assert!(anchor_trace.exclude_from_visual_compression);
+
+        let in_chat_trace = traces.iter().find(|t| t.identifier == "in_chat_nudge").expect("in_chat trace");
+        assert_eq!(in_chat_trace.injection_position, 1);
+        assert_eq!(in_chat_trace.rendered_content, "Stay in character.");
+
+        let main_trace = traces.iter().find(|t| t.identifier == "main").expect("main trace");
+        assert!(main_trace.rendered_content.contains("Anchored instruction for Char"));
+        assert!(main_trace.via_anchor.is_none());
     }
 }

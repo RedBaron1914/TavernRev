@@ -491,7 +491,7 @@
   "tavern": "Таверна",
   "tavernrevCharacterExportFilename": "TavernRev-Персонаж-{{filename}}",
   "tavernrevChatExportFilename": "TavernRev-Чат-{{filename}}",
-  "tavernrevVersion": "TavernRev v1.6.5",
+  "tavernrevVersion": "TavernRev v1.6.6",
   "testInitializeModel": "Тест/Инициализация модели",
   "testLoreLogic": "Тест логики Лора",
   "testMacros": "Протестировать макросы",
@@ -559,7 +559,7 @@
   "splashHydrate": "Не забудь попить воды!",
   "splashSimulation": "Это симуляция?",
   "splashTeapot": "Ошибка 418: Я чайник",
-  "splashVersion": "TavernRev v1.6.5!",
+  "splashVersion": "TavernRev v1.6.6!",
   "splashTokioDrift": "Токийский Дрифт!",
   "splashRegex": "Магия регулярок!",
   "splashPromptArt": "Промпт-инжиниринг — это искусство",
@@ -772,5 +772,8 @@
   "exportPreset": "Экспортировать пресет (.json)",
   "savePresetAs": "Сохранить пресет как",
   "presetExportedToDownloads": "Пресет сохранен в Загрузки!\nПуть: {{savedPath}}",
-  "presetCopiedToClipboard": "Меню отправки недоступно. JSON пресета скопирован в буфер обмена!"
+  "presetCopiedToClipboard": "Меню отправки недоступно. JSON пресета скопирован в буфер обмена!",
+  "goToModule": "К модулю",
+  "searchInConsole": "Поиск в тексте...",
+  "moduleNotFoundInPreset": "Модуль «{{name}}» не найден в текущем пресете."
 }
