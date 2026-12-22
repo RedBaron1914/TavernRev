@@ -273,6 +273,10 @@ use std::sync::OnceLock;
 static RE_GETVAR: OnceLock<Regex> = OnceLock::new();
 static RE_RANDOM: OnceLock<Regex> = OnceLock::new();
 static RE_ROLL: OnceLock<Regex> = OnceLock::new();
+static RE_SIMPLE_MACRO: OnceLock<Regex> = OnceLock::new();
+static RE_TRIM: OnceLock<Regex> = OnceLock::new();
+static RE_DATETIMEFORMAT: OnceLock<Regex> = OnceLock::new();
+static RE_MOMENT_TOKENS: OnceLock<Regex> = OnceLock::new();
 static HBS_REG: OnceLock<Handlebars<'static>> = OnceLock::new();
 
 fn get_hbs() -> &'static Handlebars<'static> {
@@ -297,12 +301,140 @@ fn convert_to_handlebars(text: &str) -> String {
     processed
 }
 
+fn fallback_substitute_vars(text: &str, ctx: &HashMap<String, String>) -> String {
+    let re = RE_SIMPLE_MACRO.get_or_init(|| Regex::new(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}").unwrap());
+    re.replace_all(text, |caps: &regex::Captures| {
+        let key = &caps[1];
+        if let Some(val) = ctx.get(key) {
+            val.clone()
+        } else {
+            caps[0].to_string()
+        }
+    }).to_string()
+}
+
+/// Strips SillyTavern comment macros:
+/// - `{{// ...}}` (supports nested `{{...}}` inside the comment)
+/// - `{{//}}...{{///}}` (scoped multiline comment)
+fn strip_st_comments(text: &str) -> String {
+    if !text.contains("{{//") {
+        return text.to_string();
+    }
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
+    let mut i = 0;
+
+    while i < len {
+        if i + 4 <= len && &bytes[i..i + 4] == b"{{//" {
+            // Check scoped multiline form: {{//}}...{{///}}
+            if i + 6 <= len && &bytes[i..i + 6] == b"{{//}}" {
+                if let Some(rel_end) = text[i + 6..].find("{{///}}") {
+                    i = i + 6 + rel_end + 7;
+                    continue;
+                }
+            }
+            // Inline comment form: {{// ...}} with brace depth tracking
+            let mut j = i + 4;
+            let mut depth: usize = 1;
+            let mut closed = false;
+            while j + 1 < len {
+                if bytes[j] == b'{' && bytes[j + 1] == b'{' {
+                    depth += 1;
+                    j += 2;
+                } else if bytes[j] == b'}' && bytes[j + 1] == b'}' {
+                    depth -= 1;
+                    j += 2;
+                    if depth == 0 {
+                        closed = true;
+                        break;
+                    }
+                } else {
+                    j += 1;
+                }
+            }
+            if closed {
+                i = j;
+                continue;
+            }
+        }
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    out
+}
+
+fn moment_to_chrono_format(fmt: &str) -> String {
+    let re = RE_MOMENT_TOKENS.get_or_init(|| {
+        Regex::new(r"YYYY|YY|MMMM|MMM|MM|M|DD|D|dddd|ddd|HH|H|hh|h|mm|ss|A|a").unwrap()
+    });
+    re.replace_all(fmt, |caps: &regex::Captures| match &caps[0] {
+        "YYYY" => "%Y".to_string(),
+        "YY" => "%y".to_string(),
+        "MMMM" => "%B".to_string(),
+        "MMM" => "%b".to_string(),
+        "MM" => "%m".to_string(),
+        "M" => "%-m".to_string(),
+        "DD" => "%d".to_string(),
+        "D" => "%-d".to_string(),
+        "dddd" => "%A".to_string(),
+        "ddd" => "%a".to_string(),
+        "HH" => "%H".to_string(),
+        "H" => "%-H".to_string(),
+        "hh" => "%I".to_string(),
+        "h" => "%-I".to_string(),
+        "mm" => "%M".to_string(),
+        "ss" => "%S".to_string(),
+        "A" => "%p".to_string(),
+        "a" => "%P".to_string(),
+        other => other.to_string(),
+    })
+    .to_string()
+}
+
+fn replace_datetimeformat(text: &str) -> String {
+    if !text.to_ascii_lowercase().contains("{{datetimeformat") {
+        return text.to_string();
+    }
+    let re = RE_DATETIMEFORMAT.get_or_init(|| {
+        Regex::new(r"(?i)\{\{datetimeformat(?:::\s*([^}]*)|\s+([^}]*))?\}\}").unwrap()
+    });
+    let now = Local::now();
+    re.replace_all(text, |caps: &regex::Captures| {
+        let raw_fmt = caps
+            .get(1)
+            .or_else(|| caps.get(2))
+            .map(|m| m.as_str().trim())
+            .unwrap_or("");
+        if raw_fmt.is_empty() {
+            now.format("%Y-%m-%dT%H:%M:%S%z").to_string()
+        } else {
+            let chrono_fmt = moment_to_chrono_format(raw_fmt);
+            now.format(&chrono_fmt).to_string()
+        }
+    })
+    .to_string()
+}
+
+fn apply_st_trim(text: &str) -> String {
+    if !text.to_ascii_lowercase().contains("{{trim}}") {
+        return text.to_string();
+    }
+    let re = RE_TRIM.get_or_init(|| Regex::new(r"(?i)(?:\r?\n)*\{\{trim\}\}(?:\r?\n)*").unwrap());
+    re.replace_all(text, "").to_string()
+}
+
 async fn process_text(
     evaluator: &mut Evaluator, 
     content: &str, 
     ctx_map: &HashMap<String, String>
 ) -> String {
-    let st_processed = evaluator.evaluate(content).await;
+    let comment_free = strip_st_comments(content);
+    let st_processed = evaluator.evaluate(&comment_free).await;
+    let st_processed = replace_datetimeformat(&st_processed);
+    let st_processed = apply_st_trim(&st_processed);
     let hbs_input = convert_to_handlebars(&st_processed);
     
     let reg = get_hbs();
@@ -315,7 +447,10 @@ async fn process_text(
 
     match reg.render_template(&hbs_input, &local_ctx) {
         Ok(t) => t,
-        Err(_) => st_processed
+        Err(e) => {
+            eprintln!("[PromptEngine] Handlebars render error (falling back to direct macro substitution): {}", e);
+            fallback_substitute_vars(&hbs_input, &local_ctx)
+        }
     }
 }
 
@@ -383,6 +518,7 @@ pub async fn assemble_prompt_with_traces(
     let mut ctx_map = HashMap::new();
     ctx_map.insert("char".to_string(), char_data.name.clone());
     ctx_map.insert("user".to_string(), user_name.to_string());
+    ctx_map.insert("group".to_string(), String::new());
     ctx_map.insert("persona".to_string(), user_description.to_string());
     ctx_map.insert("description".to_string(), char_data.description.clone());
     ctx_map.insert("personality".to_string(), char_data.personality.clone());
@@ -417,7 +553,7 @@ pub async fn assemble_prompt_with_traces(
 
     let mut final_relative_modules = Vec::new();
     for module in relative_modules {
-        let is_extension = !["main", "charDescription", "charPersonality", "scenario", "mesExamples", "chatHistory", "personaDescription", "worldInfo", "worldInfoBefore", "worldInfoAfter"].contains(&module.identifier.as_str());
+        let is_extension = !["main", "charDescription", "charPersonality", "scenario", "mesExamples", "dialogueExamples", "chatHistory", "personaDescription", "worldInfo", "worldInfoBefore", "worldInfoAfter"].contains(&module.identifier.as_str());
 
         if is_extension && has_anchor_before && module.injection_order <= main_order {
             let processed = process_text(evaluator, &module.content, &ctx_map).await;
@@ -646,7 +782,7 @@ pub async fn assemble_prompt_with_traces(
                 let processed = process_text(evaluator, content_src, &ctx_map).await;
                 if !processed.trim().is_empty() { msgs.push(Message { role: module.role.clone(), content: processed, name: None, images: None, db_id: None, exclude_from_visual_compression: excl }); }
             },
-            "mesExamples" => {
+            "mesExamples" | "dialogueExamples" => {
                 char_inserted = true;
                 let mut block = String::new();
                 if !lore_text_before_em.is_empty() { block.push_str(&lore_text_before_em); block.push('\n'); }
@@ -996,5 +1132,114 @@ mod tests {
         let main_trace = traces.iter().find(|t| t.identifier == "main").expect("main trace");
         assert!(main_trace.rendered_content.contains("Anchored instruction for Char"));
         assert!(main_trace.via_anchor.is_none());
+    }
+
+    #[tokio::test]
+    async fn test_handlebars_error_falls_back_to_var_substitution() {
+        let mut char_data = CharacterData::default();
+        char_data.name = "Hildegard".to_string();
+        char_data.description = "A stern paladin.".to_string();
+        char_data.personality = "Stoic and dutiful.".to_string();
+        char_data.scenario = "Guarding the citadel.".to_string();
+
+        let modules = vec![PromptModule {
+            identifier: "main".to_string(),
+            name: "Card Block".to_string(),
+            content: "<main_character_card>\n{{#unclosed_block}}\nName: {{char}}\nUser: {{user}}\nGroup: {{group}}\nDesc: {{description}}\nPers: {{personality}}\nScen: {{scenario}}\n</main_character_card>".to_string(),
+            role: "system".to_string(),
+            enabled: true,
+            injection_order: 10,
+            injection_depth: 0,
+            injection_position: 0,
+            system_prompt: true,
+            marker: None,
+            forbid_overrides: false,
+            injection_trigger: vec![],
+            exclude_from_visual_compression: false,
+        }];
+
+        let mut eval = setup_eval().await;
+        let wi = WISettings {
+            depth: 0, recursive: false, case_sensitive: false, match_whole_words: false,
+            max_recursion: 0, token_budget: 1000, include_names: false, insertion_strategy: "char_first".to_string(),
+        };
+
+        let (msgs, _, _) = assemble_prompt(
+            modules, vec![], char_data, "Traveler", "", vec![], wi, &mut eval, 1000, String::new()
+        ).await;
+
+        let out = &msgs
+            .iter()
+            .find(|m| m.content.contains("<main_character_card>"))
+            .expect("Expected main_character_card message")
+            .content;
+        assert!(out.contains("Name: Char"), "Expected char name, got: {}", out);
+        assert!(out.contains("User: User"), "Expected user name, got: {}", out);
+        assert!(out.contains("Group: \n"), "Expected empty group, got: {}", out);
+        assert!(out.contains("Desc: A stern paladin."), "Expected description, got: {}", out);
+        assert!(out.contains("Pers: Stoic and dutiful."), "Expected personality, got: {}", out);
+        assert!(out.contains("Scen: Guarding the citadel."), "Expected scenario, got: {}", out);
+    }
+
+    #[tokio::test]
+    async fn test_st_comments_trim_datetime_and_dialogue_examples() {
+        let mut char_data = CharacterData::default();
+        char_data.name = "Hildegard".to_string();
+        char_data.description = "A stern paladin.".to_string();
+        char_data.mes_example = "<START>\n{{user}}: Hi\n{{char}}: Halt.".to_string();
+
+        let modules = vec![
+            PromptModule {
+                identifier: "main".to_string(),
+                name: "Main".to_string(),
+                content: "{{// @category Databank }}\n{{// @tooltip info for {{char}} and {{user}} }}\n{{//}}multiline\ncomment{{///}}\nLineA\n{{trim}}\nLineB\nDesc: {{description}}\nNow: {{datetimeformat DD.MM.YYYY HH:mm}}\nFmt2: {{datetimeformat::YYYY-MM-DD}}".to_string(),
+                role: "system".to_string(),
+                enabled: true,
+                injection_order: 10,
+                injection_depth: 0,
+                injection_position: 0,
+                system_prompt: true,
+                marker: None,
+                forbid_overrides: false,
+                injection_trigger: vec![],
+                exclude_from_visual_compression: false,
+            },
+            PromptModule {
+                identifier: "dialogueExamples".to_string(),
+                name: "Chat Examples".to_string(),
+                content: String::new(),
+                role: "system".to_string(),
+                enabled: true,
+                injection_order: 20,
+                injection_depth: 0,
+                injection_position: 0,
+                system_prompt: true,
+                marker: Some(true),
+                forbid_overrides: false,
+                injection_trigger: vec![],
+                exclude_from_visual_compression: false,
+            },
+        ];
+
+        let mut eval = setup_eval().await;
+        let wi = WISettings {
+            depth: 0, recursive: false, case_sensitive: false, match_whole_words: false,
+            max_recursion: 0, token_budget: 1000, include_names: false, insertion_strategy: "char_first".to_string(),
+        };
+
+        let (msgs, _, _) = assemble_prompt(
+            modules, vec![], char_data, "User", "", vec![], wi, &mut eval, 1000, String::new()
+        ).await;
+
+        let main_out = &msgs[0].content;
+        assert!(!main_out.contains("{{//"), "Comment leaked: {}", main_out);
+        assert!(!main_out.contains("multiline"), "Multiline comment leaked: {}", main_out);
+        assert!(!main_out.contains("{{trim}}"), "Trim tag leaked: {}", main_out);
+        assert!(main_out.contains("LineALineB"), "Trim should strip adjacent newlines, got: {}", main_out);
+        assert!(main_out.contains("Desc: A stern paladin."), "Expected description, got: {}", main_out);
+        assert!(!main_out.contains("{{datetimeformat"), "datetimeformat leaked: {}", main_out);
+
+        let ex_out = &msgs[1].content;
+        assert!(ex_out.contains("Halt."), "Expected dialogueExamples marker to inject mes_example, got: {}", ex_out);
     }
 }

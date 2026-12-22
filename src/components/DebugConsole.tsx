@@ -469,7 +469,15 @@ export const DebugConsole = ({
   ];
 
   return (
-    <div className="fixed inset-0 bg-black/95 z-[9999] flex flex-col font-mono text-xs text-white p-4 animate-in fade-in duration-200 select-none">
+    <div
+      className="fixed inset-0 bg-black/95 z-[9999] flex flex-col font-mono text-xs text-white animate-in fade-in duration-200 select-none"
+      style={{
+        paddingTop: 'calc(1rem + env(safe-area-inset-top, 0px))',
+        paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))',
+        paddingLeft: 'calc(1rem + env(safe-area-inset-left, 0px))',
+        paddingRight: 'calc(1rem + env(safe-area-inset-right, 0px))',
+      }}
+    >
       <div className="flex justify-between items-center border-b border-gray-700 pb-2 mb-4 bg-black/50 p-2 rounded shrink-0">
         <h3 className="font-bold text-base text-green-400 flex items-center gap-2">
           <span className="w-3 h-3 rounded-full bg-green-500 animate-pulse" />
@@ -767,7 +775,11 @@ export const DebugConsole = ({
       {selectionMatches.length > 0 && (
         <div
           onPointerDown={(e) => e.preventDefault()}
-          className="fixed bottom-5 right-5 z-30 flex flex-col items-end gap-1.5 animate-in fade-in slide-in-from-bottom-2 duration-150 select-none"
+          className="fixed z-30 flex flex-col items-end gap-1.5 animate-in fade-in slide-in-from-bottom-2 duration-150 select-none"
+          style={{
+            bottom: 'calc(1.25rem + env(safe-area-inset-bottom, 0px))',
+            right: 'calc(1.25rem + env(safe-area-inset-right, 0px))',
+          }}
         >
           {showAllMatchesMenu && selectionMatches.length > 1 && (
             <div className="bg-gray-900/95 backdrop-blur-md border border-white/15 rounded-xl p-1.5 shadow-2xl flex flex-col gap-1 min-w-[200px] max-w-[280px]">

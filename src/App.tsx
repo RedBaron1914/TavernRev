@@ -23,6 +23,7 @@ import Avatar from "./components/Avatar";
 import PersonaEditor from "./components/PersonaEditor";
 import { AutoResizeTextarea } from "./components/AutoResizeTextarea";
 import { ToastContainer, ToastMessage, ToastType } from "./components/Toast";
+import { useDeviceMode } from "./hooks/useDeviceMode";
 import { Character, UserPersona, Chat, Message, ChatStats, Group, QuickReply } from "./types";
 import { GroupSelect } from "./components/GroupSelect";
 import { GroupEditor } from "./components/GroupEditor";
@@ -370,6 +371,7 @@ const MessageContent = React.memo(({ content, isUser, scale, userName, charName,
 
 function App() {
   const { t } = useTranslation()
+  const { isTouchInput, isCompactViewport } = useDeviceMode();
   const [currentView, setCurrentView] = useState<
     "character_select" | "chat" | "settings" | "character_editor"
   >("character_select");
@@ -2280,14 +2282,14 @@ const refreshCharacters = async () => {
       
       <div className="absolute inset-0 z-10 flex min-w-0">
       {/* MOBILE OVERLAY */}
-      {isMobile && sidebarVisible && (
+      {isCompactViewport && sidebarVisible && (
         <div
           className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm animate-in fade-in"
           onClick={() => setSidebarVisible(false)}
         />
       )}
 
-      <Sidebar isMobile={isMobile} sidebarVisible={sidebarVisible} setSidebarVisible={setSidebarVisible} setCurrentView={setCurrentView} handleNewChat={handleNewChat} handleImportChat={handleImportChat} chats={chats} activeChatId={activeChatId} characterId={activeCharacterId} setActiveChatId={setActiveChatId} handleRenameChat={handleRenameChat} handleDeleteChat={handleDeleteChat} addToast={addToast} onPresetChange={(presetName) => setActivePresetFile(presetName)} />
+      <Sidebar isMobile={isMobile} isCompact={isCompactViewport} isTouch={isTouchInput} sidebarVisible={sidebarVisible} setSidebarVisible={setSidebarVisible} setCurrentView={setCurrentView} handleNewChat={handleNewChat} handleImportChat={handleImportChat} chats={chats} activeChatId={activeChatId} characterId={activeCharacterId} setActiveChatId={setActiveChatId} handleRenameChat={handleRenameChat} handleDeleteChat={handleDeleteChat} addToast={addToast} onPresetChange={(presetName) => setActivePresetFile(presetName)} />
 
       {/* MAIN VIEW */}
       <main className="flex-1 flex flex-col min-w-0 relative">
@@ -2382,7 +2384,7 @@ const refreshCharacters = async () => {
                     <div 
                         key={msg.id} 
                         className={`group w-full py-4 border-b border-white/5 last:border-0 hover:bg-white/[0.02] transition-colors px-4 md:px-0 ${msg.extra?.exclude_from_prompt ? "opacity-40" : ""}`}
-                        onClick={() => isMobile && setActiveMessageId(activeMessageId === msg.id ? null : msg.id)}
+                        onClick={() => isTouchInput && setActiveMessageId(activeMessageId === msg.id ? null : msg.id)}
                     >
                         <div className="max-w-4xl mx-auto">
                              <div className="flex items-center justify-between mb-2">
@@ -2407,7 +2409,7 @@ const refreshCharacters = async () => {
                                         isUser={isUser}
                                         isFirst={!hasMore && index === 0}
                                         variant="document"
-                                        isMobile={isMobile}
+                                        isMobile={isTouchInput}
                                         activeMessageId={activeMessageId}
                                         onContinue={handleContinue}
                                         onRegenerate={handleRegenerate}
@@ -2523,7 +2525,7 @@ const refreshCharacters = async () => {
                                                       isUser={isUser}
                                                       isFirst={!hasMore && index === 0}
                                                       variant="bubbles"
-                                                      isMobile={isMobile}
+                                                      isMobile={isTouchInput}
                                                       activeMessageId={activeMessageId}
                                                       onContinue={handleContinue}
                                                       onRegenerate={handleRegenerate}

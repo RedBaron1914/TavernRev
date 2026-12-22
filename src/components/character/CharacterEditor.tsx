@@ -12,6 +12,7 @@ import { Character } from "../../types";
 import { useTranslation } from 'react-i18next'
 import { DiffViewer } from "./DiffViewer";
 import { renderMessageHtml } from "../../App";
+import { useDeviceMode } from "../../hooks/useDeviceMode";
 
 const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
 
@@ -72,9 +73,10 @@ export const CharacterEditor = ({
       return "";
     }
   });
+  const { isCompactViewport } = useDeviceMode();
   const [activeSection, setActiveSection] = useState<EditorSection>("general");
   const [showMobileNav, setShowMobileNav] = useState(false);
-  const [showAssistant, setShowAssistant] = useState(!isMobile);
+  const [showAssistant, setShowAssistant] = useState(!isCompactViewport);
   const [assistantMessages, setAssistantMessages] = useState<StudioMessage[]>([
     { role: 'assistant', content: t('helloIAmYourAiStudioAssistantICanHelpYouImproveYourCharacterCardTryAskingMeToMakeTheDescriptionMoreDetailedOrSuggestSomeSnarkyPersonalityTraits', 'Hello! I am your AI Studio Assistant. I can help you improve your character card. Try asking me to \'make the description more detailed\' or \'suggest some snarky personality traits\'.') }
   ]);
@@ -422,7 +424,7 @@ export const CharacterEditor = ({
           <button onClick={onCancel} className="p-2 hover:bg-white/5 rounded-full text-gray-400 hover:text-white transition">
             <X size={20} />
           </button>
-          {isMobile && (
+          {isCompactViewport && (
             <button 
                 onClick={() => setShowMobileNav(!showMobileNav)}
                 className={`p-2 rounded-xl transition ${showMobileNav ? 'bg-indigo-600 text-white' : 'bg-white/5 text-indigo-400'}`}
@@ -468,7 +470,7 @@ export const CharacterEditor = ({
       <div className="flex-1 flex overflow-hidden relative">
         
         {/* LEFT NAVIGATOR (SIDEBAR) */}
-        <aside className={`${isMobile ? `fixed top-[calc(4rem+env(safe-area-inset-top))] bottom-0 pb-[env(safe-area-inset-bottom)] left-0 z-30 w-64 bg-gray-900 border-r border-white/10 shadow-2xl transform transition-transform duration-300 ${showMobileNav ? 'translate-x-0' : 'translate-x-[-100%]'}` : 'w-64 border-r border-white/5 bg-gray-950/50 flex flex-col'}`}>
+        <aside className={`${isCompactViewport ? `fixed top-[calc(4rem+env(safe-area-inset-top))] bottom-0 pb-[env(safe-area-inset-bottom)] left-0 z-30 w-64 bg-gray-900 border-r border-white/10 shadow-2xl transform transition-transform duration-300 ${showMobileNav ? 'translate-x-0' : 'translate-x-[-100%]'}` : 'w-64 border-r border-white/5 bg-gray-950/50 flex flex-col'}`}>
             <nav className="p-4 space-y-1 overflow-y-auto flex-1 custom-scrollbar">
                 <div className="text-[10px] font-bold text-gray-500 uppercase tracking-widest px-3 mb-4">{t('studioNavigator', 'Studio Navigator')}</div>
                 {sections.map(s => (
@@ -808,7 +810,7 @@ export const CharacterEditor = ({
         </main>
 
         {/* RIGHT ASSISTANT PANEL */}
-        <aside className={`${isMobile ? `fixed top-[calc(4rem+env(safe-area-inset-top))] bottom-[env(safe-area-inset-bottom)] right-0 z-40 w-full bg-gray-950 transform transition-transform duration-300 ${showAssistant ? 'translate-x-0' : 'translate-x-[100%]'}` : `${showAssistant ? 'w-96' : 'hidden'} border-l border-white/5 bg-gray-900/30`} flex flex-col z-10 shadow-2xl transition-all duration-300`}>
+        <aside className={`${isCompactViewport ? `fixed top-[calc(4rem+env(safe-area-inset-top))] bottom-[env(safe-area-inset-bottom)] right-0 z-40 w-full bg-gray-950 transform transition-transform duration-300 ${showAssistant ? 'translate-x-0' : 'translate-x-[100%]'}` : `${showAssistant ? 'w-96' : 'hidden'} border-l border-white/5 bg-gray-900/30`} flex flex-col z-10 shadow-2xl transition-all duration-300`}>
             <div className="p-4 border-b border-white/5 flex items-center justify-between bg-gray-800/20">
                 <div className="flex items-center gap-3">
                     <Sparkles size={18} className="text-amber-400 animate-pulse" />

@@ -33,6 +33,8 @@ type SidebarTab =
 
 interface SidebarProps {
   isMobile: boolean;
+  isCompact?: boolean;
+  isTouch?: boolean;
   sidebarVisible: boolean;
   setSidebarVisible: (v: boolean) => void;
   setCurrentView: (v: "character_select" | "chat" | "settings") => void;
@@ -50,6 +52,8 @@ interface SidebarProps {
 
 export function Sidebar({
   isMobile,
+  isCompact,
+  isTouch,
   sidebarVisible,
   setSidebarVisible,
   setCurrentView,
@@ -64,6 +68,8 @@ export function Sidebar({
   addToast,
   onPresetChange,
 }: SidebarProps) {
+  const isCompactView = isCompact ?? isMobile;
+  const isTouchView = isTouch ?? isMobile;
   const { t } = useTranslation()
   const [activeTab, setActiveTab] = useState<SidebarTab>("chats");
   const [sidebarWidth, setSidebarWidth] = useState(() => {
@@ -157,7 +163,7 @@ export function Sidebar({
               <button
                 onClick={() => {
                   setActiveChatId(chat.id);
-                  if (isMobile) setSidebarVisible(false);
+                  if (isCompactView) setSidebarVisible(false);
                 }}
                 className="flex-1 text-left p-1.5 min-w-0"
               >
@@ -174,7 +180,7 @@ export function Sidebar({
               </button>
               <div
                 className={`flex gap-0.5 pr-1 transition-opacity ${
-                  isMobile ? "opacity-100" : "md:opacity-0 group-hover:opacity-100"
+                  isTouchView ? "opacity-100" : "md:opacity-0 group-hover:opacity-100"
                 }`}
               >
                 <button
@@ -333,7 +339,7 @@ export function Sidebar({
   return (
     <>
       {/* MOBILE OVERLAY */}
-      {isMobile && sidebarVisible && (
+      {isCompactView && sidebarVisible && (
         <div
           className="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm animate-in fade-in"
           onClick={() => setSidebarVisible(false)}
@@ -344,9 +350,9 @@ export function Sidebar({
       {sidebarVisible && (
         <aside
           className={`${
-            isMobile ? "fixed inset-y-0 left-0 z-50 shadow-2xl w-[85vw] sm:w-96" : "relative"
+            isCompactView ? "fixed inset-y-0 left-0 z-50 shadow-2xl w-[85vw] sm:w-96" : "relative"
           } bg-gray-900 border-r border-white/10 flex flex-col shrink-0 animate-in slide-in-from-left duration-300 pt-[env(safe-area-inset-top)]`}
-          style={!isMobile ? { width: sidebarWidth } : undefined}
+          style={!isCompactView ? { width: sidebarWidth } : undefined}
         >
           <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
             <div className="text-xs font-bold uppercase tracking-[0.24em] text-gray-500">
@@ -412,7 +418,7 @@ export function Sidebar({
 
             {renderTabContent()}
           </div>
-          {!isMobile && (
+          {!isCompactView && (
             <div
               onMouseDown={handleResizeStart}
               className="absolute top-0 right-0 w-1.5 h-full cursor-col-resize hover:bg-indigo-500/30 transition-colors z-10"
